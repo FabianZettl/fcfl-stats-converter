@@ -53,7 +53,8 @@ Run: `./start.sh` (stdlib `http.server`, default port 8790, UI in `flconv/static
 
 * New list from the scraper: `python3 tools/update_fm_list.py LIST.csv [--dry]` (copies it to `flconv/data/fmdb/` and the data dir, adds it to the calibration with a backup, reports the hold-out error, writes the thinned shipped calibration); then tests, commit, push.
 
-* Source tab: the player page has *EA FC values | FM values* when both sources exist (`p['sources']`, preview param `source`); the choice made in a write is kept in `SRC` (`source-<db>.json`), `unchanged()` does not treat a kept FM player as 'EA found since'.
+* Value modes (`SET['values']`, `vmode(pid)`, `fit_on(mode)`, `mmonths(mode)`): 'real' (default: EA FC + FM averaged via `mix`, no fit, no youth bonus, no development, quantile mapping for players without a source), 'ea', 'fm' (the `ovr_fit` switch only counts here). The mode is in `sig_of`. Test: `tests/test_value_modes.py`.
+* Source tab: the player page has *Realistic values | EA FC values only | FM values only* (`p['sources']['active']` = mode, `used` = the source taken; preview param `source`); a choice that differs from the setting is kept in `SRC` (`source-<db>.json`), `unchanged()` does not treat a kept FM player as 'EA found since'.
 
 * Not found: `tools/fm_todo.py` lists (best first) the FM rows without attributes and the players that neither EA FC nor the list has. Different spelling: `FMList._fuzzy` (shared surname or a one-word FM name + club + age <= 1 + height <= 3 + nation). An uncertain EA match counts as not found for `convertible()` / preview when the FM row is complete (the tab and the candidate select stay).
 
