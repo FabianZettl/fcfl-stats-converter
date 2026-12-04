@@ -139,8 +139,10 @@ def finish(fitted, pos, age, rating, months, pid, edits, form=None, devf=1.0):
     return sh
 
 
-def preview(pb, i, pos, ea_db=None, row=None, fm_text=None, target=None, fm_calib=None, cur=None, months=0, age=None, pid=None, edits=None, boost=None, form=None, devf=1.0):
-    """-> dict(ok, rows, steps, ...) for the record i of Player.bin; cur: current values (default: Player.bin), months: development to the date of the write"""
+def preview(pb, i, pos, ea_db=None, row=None, fm_text=None, target=None, fm_calib=None, cur=None, months=0, age=None, pid=None, edits=None, boost=None, form=None, devf=1.0, fit=True, bonus=0, mix=None):
+    """-> dict(ok, rows, steps, ...) for the record i of Player.bin; cur: current values (default: Player.bin), months: development to the date of the write.
+    fit=False: the attributes are not fitted to the overall of the source (only a typed target or the youth bonus moves them); mix: FM page text, every attribute is the mean of the
+    EA FC and the FM conversion"""
     gk = pos == 0
     cur = cur or pb.attrs(i)
     d = dict(ok=True, pos=pos, ovr_cur=int(round(ovr_model(cur, pos))))
@@ -186,6 +188,11 @@ def preview(pb, i, pos, ea_db=None, row=None, fm_text=None, target=None, fm_cali
     else:
         return dict(ok=False, msg='No source.')
     ex = (sofifa.explain_gk(xraw) if gk else sofifa.explain(xraw)) if xraw is not None else {}
+    fmc = {}
+    if mix and xraw is not None:   # the FM conversion of the same player (calibrated, keepers apart); field players: only the 20 field attributes (FM has no keeper values for them)
+        q = preview(pb, i, pos, fm_text=mix, fm_calib=fm_calib, cur=cur)
+        fmc = {r['attr']: r['conv'] for r in q.get('rows', []) if gk or r['attr'] in AB[:20]}
+        d['mix'] = bool(fmc)
     rows = []
     sc, fin0 = {}, {}
     for a in AB:
@@ -195,13 +202,18 @@ def preview(pb, i, pos, ea_db=None, row=None, fm_text=None, target=None, fm_cali
             v2 = fm_apply(sh, a, v)
             pcd += v2 - v
             v = v2
+        if a in fmc:
+            v = int(round((v + fmc[a]) / 2.0))
         e = ex.get(a) or {}
         sc[a] = max(40, min(99, v0 + pcd))
         bo = (boost or {}).get(a, 0)
         fin0[a] = min(99, v + bo) if bo else v   # bonus of the PlayStyles: the overall is fitted afterwards, the other attributes give way
-        rows.append(dict(attr=a, cur=cur[a], sofifa=v0, pc=pcd, pb=pbd, conv=v, base=e.get('base'), adj=(v0 - e['base']) if e.get('base') is not None else None,
+        rows.append(dict(attr=a, cur=cur[a], sofifa=v0, pc=pcd, pb=pbd, conv=v, fm=fmc.get(a), base=e.get('base'), adj=(v0 - e['base']) if e.get('base') is not None else None,
                          src=e.get('src'), rule=e.get('rule'), model=bool(e.get('model'))))
-    tgt = target if target is not None else src_ovr
+    tgt = target if target is not None else (src_ovr if fit else None)
+    shown = tgt
+    if tgt is None and bonus:   # no fit to the overall, but the youth bonus still raises it
+        tgt = ovr_model(fin0, pos) + bonus
     fitted0, ch = (fit_overall(fin0, pos, tgt, lock=set(boost or ())) if tgt is not None else (fin0, {a: 0 for a in AB}))
     fitted = finish(fitted0, pos, age, tgt if tgt is not None else ovr_model(fitted0, pos), months, pid or 0, edits, form, devf)
     w = wvec(pos)
@@ -213,10 +225,58 @@ def preview(pb, i, pos, ea_db=None, row=None, fm_text=None, target=None, fm_cali
         r['final'] = fitted[r['attr']]
         r['oe'] = round(w[AB.index(r['attr'])] * (r['final'] - r['cur']), 2)
     addon = {a: stats.get(a, cur[a]) for a in AB}
-    d.update(rows=rows, ovr_target=tgt, ovr_new=int(round(ovr_model(fitted, pos))),
+    d.update(rows=rows, ovr_target=shown, ovr_new=int(round(ovr_model(fitted, pos))),
              steps=dict(cur=d['ovr_cur'], addon=int(round(ovr_model(addon, pos))), scale=int(round(ovr_model(sc, pos))), pos=int(round(ovr_model(fin0, pos))), fit=int(round(ovr_model(fitted0, pos))), final=int(round(ovr_model(fitted, pos)))),
              final={a: fitted[a] for a in AB})
     return d
+
+
+QGROUP = {0: 'GK', 1: 'CB', 2: 'FB', 3: 'FB', 4: 'DM', 5: 'CM', 6: 'AM', 7: 'AM', 8: 'AM', 9: 'W', 10: 'W', 11: 'ST', 12: 'ST'}
+
+
+def _q(v, k):
+    return v[int(round(k * (len(v) - 1) / 100.0))]
+
+
+def qmap_fit(pairs, nmin=200):
+    """quantile mapping per attribute and position group (field players also all together as 'F'): the original values of the players that have a source
+    -> their converted values. pairs: [(pos, original attrs, converted attrs)] -> {group: {attribute: [original quantiles, converted quantiles]}}"""
+    by = {}
+    for pos, o, n in pairs:
+        for g in {QGROUP.get(pos, 'CM'), 'GK' if pos == 0 else 'F'}:
+            by.setdefault(g, []).append((o, n))
+    out = {}
+    for g, L in by.items():
+        if len(L) >= nmin:
+            out[g] = {a: [[_q(sorted(o[a] for o, _ in L), k) for k in range(101)], [_q(sorted(n[a] for _, n in L), k) for k in range(101)]] for a in AB}
+    return out
+
+
+def qmap_apply(qm, pos, att):
+    """the values of a player without a source, put on the scale of the converted players (monotone; beyond the ends the step at the end goes on)"""
+    m = qm.get(QGROUP.get(pos, 'CM')) or qm.get('GK' if pos == 0 else 'F')
+    if not m:
+        return dict(att)
+    out = {}
+    for a in AB:
+        xs, ys = m[a]
+        pts = {}
+        for x, y in zip(xs, ys):   # equal original values (whole numbers): the mean of their converted values
+            pts.setdefault(x, []).append(y)
+        px = sorted(pts)
+        py = [sum(pts[x]) / len(pts[x]) for x in px]
+        for i in range(1, len(py)):
+            py[i] = max(py[i], py[i - 1])
+        v = att[a]
+        if v <= px[0]:
+            r = v - px[0] + py[0]
+        elif v >= px[-1]:
+            r = v - px[-1] + py[-1]
+        else:
+            j = next(i for i in range(1, len(px)) if px[i] >= v)
+            r = py[j - 1] + (py[j] - py[j - 1]) * (v - px[j - 1]) / (px[j] - px[j - 1])
+        out[a] = max(40, min(99, int(round(r))))
+    return out
 
 
 # the game rates players about this much higher than EA FC (mean over the players that are in both, by age): used to bring players that are not in the EA FC export to the EA level
@@ -230,13 +290,18 @@ def age_offset(age):
     return 3.3
 
 
-def scale_player(pb, i, pos, age, cur=None, months=0, pid=None, edits=None, form=None, devf=1.0):
-    """a player that is not in the EA FC export: the profile stays, the level goes down by the usual difference of the game to EA FC (fit to the overall of the model)
-    -> dict like preview()"""
+def scale_player(pb, i, pos, age, cur=None, months=0, pid=None, edits=None, form=None, devf=1.0, fit=True, qmap=None):
+    """a player that is not in the EA FC export: the profile stays, the level goes down by the usual difference of the game to EA FC (fit to the overall of the model;
+    fit=False: the values are mapped by qmap (quantile mapping, see qmap_fit), without one they stay; the development is added) -> dict like preview()"""
     cur = cur or pb.attrs(i)
     o0 = ovr_model(cur, pos)
-    tgt = max(40, int(round(o0 - age_offset(age))))
-    fitted0, ch = fit_overall(cur, pos, tgt)
+    tgt = max(40, int(round(o0 - age_offset(age)))) if fit else int(round(o0))
+    if fit:
+        fitted0, ch = fit_overall(cur, pos, tgt)
+    else:   # no fit: the quantile mapping (when there is one) puts him on the scale of the converted players
+        fitted0 = qmap_apply(qmap or {}, pos, cur)
+        ch = {a: fitted0[a] - cur[a] for a in AB}
+        tgt = int(round(ovr_model(fitted0, pos)))
     fitted = finish(fitted0, pos, age, tgt, months, pid or 0, edits, form, devf)
     w = wvec(pos)
     rows = [dict(attr=a, cur=cur[a], final=fitted[a], fit=ch[a], oe=round(w[AB.index(a)] * (fitted[a] - cur[a]), 2)) for a in AB]
