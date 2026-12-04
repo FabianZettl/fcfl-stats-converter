@@ -27,4 +27,13 @@ ea = {r['attr']: r['conv'] for r in raw['rows']}
 assert mix['mix'] and all(r['conv'] == (int(round((ea[r['attr']] + fm[r['attr']]) / 2.0)) if r['attr'] in AB[:20] else ea[r['attr']]) for r in mix['rows'])   # keeper values of a field player: EA FC only
 assert convert.scale_player(None, 0, 5, 25, cur=cur, fit=False)['final'] == cur    # no source: the original values stay
 assert convert.scale_player(None, 0, 5, 25, cur=cur)['final'] != cur                # with the fit: brought down to the EA level
+# quantile mapping: players with a source are 5 higher after the conversion -> a player without a source is moved the same way, monotone, kept in 40..99
+pairs = [(5, {a: 50 + k % 40 for a in AB}, {a: 55 + k % 40 for a in AB}) for k in range(400)]
+qm = convert.qmap_fit(pairs)
+assert set(qm) == {'CM', 'F'} and convert.qmap_fit(pairs[:100]) == {}
+assert convert.qmap_apply(qm, 5, cur) == {a: 65 for a in AB}
+assert convert.qmap_apply(qm, 12, cur) == {a: 65 for a in AB}       # no striker group: all field players
+assert convert.qmap_apply(qm, 0, cur) == cur                         # no keepers: unchanged
+assert convert.qmap_apply(qm, 5, {a: 97 for a in AB}) == {a: 99 for a in AB} and convert.qmap_apply(qm, 5, {a: 40 for a in AB}) == {a: 45 for a in AB}
+assert convert.scale_player(None, 0, 5, 25, cur=cur, fit=False, qmap=qm)['final'] == {a: 65 for a in AB}
 print('ok')

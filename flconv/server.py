@@ -1648,6 +1648,30 @@ def bulk_job(rest, youth, dry, profile=True, skills='off', psboost=False):
     mo = months()
     JOB = dict(state='running', done=0, total=pb.n, dry=dry, t=t0)
     try:
+        def scale_one(pid):
+            cur = cur_attrs(pid)
+            j = jn.get(str(pid))
+            if j and j.get('src') == 'scaled' and j.get('h') == ahash(cur):
+                cnt['already'] += 1
+                return
+            # always from the ORIGINAL values (players_base.bin), never from what is in the database now: a second run gives the same result instead of scaling down again
+            p = convert.scale_player(pb, pb.index[pid], pos_of(pid), M.age.get(pid), cur=M.base_attrs.get(pid) or pb.attrs(pb.index[pid]), months=mo, pid=pid, form=form_attr(pid), devf=form_dev(pid), fit=bool(SET.get('ovr_fit')), qmap=qm)
+            if p['final'] == cur:
+                cnt['already'] += 1
+                return
+            if skills != 'off':   # players that are not in the EA FC data: skills, playing style and positions from their values and position
+                tr = values_traits_for(pid, p['final'], skills)
+                pz = positions_for(pid, p['final'], None)
+                if pz:
+                    tr['positions'] = pz
+                if tr:
+                    profs.setdefault(pid, {}).update({k: v['new'] for k, v in tr.items()})
+                    cnt['skills'] += 1
+            writes[pid], srcs[pid] = p['final'], 'scaled'
+            chg_s.append(p['ovr_new'] - p['ovr_cur'])
+            cnt['scaled'] += 1
+
+        later, pairs, qm = [], [], {}
         for n, pid in enumerate(pb.ids):
             JOB['done'] = n
             i = pb.index[pid]
@@ -1666,6 +1690,8 @@ def bulk_job(rest, youth, dry, profile=True, skills='off', psboost=False):
                 if skills != 'off' and p.get('skillset'):
                     pr.update({k: v['new'] for k, v in p['skillset'].items()})
                     cnt['skills'] += 1
+                if not SET.get('ovr_fit') and p.get('rows'):   # converted value before the development: a pair for the quantile mapping of the players without a source
+                    pairs.append((pos_of(pid), M.base_attrs.get(pid) or pb.attrs(i), {r['attr']: r['final'] - r.get('ts', 0) for r in p['rows']}))
                 if same:   # converted earlier: only what changed in the profile (new PlayStyles, positions ...), the attributes stay
                     p['final'] = cur
                 if p['final'] == cur and not pr:
@@ -1680,28 +1706,21 @@ def bulk_job(rest, youth, dry, profile=True, skills='off', psboost=False):
                     cnt['converted'] += 1
                     cnt['fm_list'] += p.get('source') == 'FM list'
             elif rest == 'scale':
-                j = jn.get(str(pid))
-                if j and j.get('src') == 'scaled' and j.get('h') == ahash(cur):
-                    cnt['already'] += 1
-                    continue
-                # always from the ORIGINAL values (players_base.bin), never from what is in the database now: a second run gives the same result instead of scaling down again
-                p = convert.scale_player(pb, i, pos_of(pid), M.age.get(pid), cur=M.base_attrs.get(pid) or pb.attrs(i), months=mo, pid=pid, form=form_attr(pid), devf=form_dev(pid), fit=bool(SET.get('ovr_fit')))
-                if p['final'] == cur:
-                    cnt['already'] += 1
-                    continue
-                if skills != 'off':   # players that are not in the EA FC data: skills, playing style and positions from their values and position
-                    tr = values_traits_for(pid, p['final'], skills)
-                    pz = positions_for(pid, p['final'], None)
-                    if pz:
-                        tr['positions'] = pz
-                    if tr:
-                        profs.setdefault(pid, {}).update({k: v['new'] for k, v in tr.items()})
-                        cnt['skills'] += 1
-                writes[pid], srcs[pid] = p['final'], 'scaled'
-                chg_s.append(p['ovr_new'] - p['ovr_cur'])
-                cnt['scaled'] += 1
+                later.append(pid)
             else:
                 cnt['kept'] += 1
+        if later and not SET.get('ovr_fit'):   # learned on every run from the players converted now; too few (most were done before): the one of the last run
+            qf = os.path.join(DATA, 'qmap-%s.json' % db_key())
+            qm = convert.qmap_fit(pairs) if len(pairs) >= 2000 else {}
+            if qm:
+                json.dump(dict(n=len(pairs), when=time.strftime('%Y-%m-%d %H:%M'), map=qm), open(qf, 'w'))
+            else:
+                try:
+                    qm = json.load(open(qf))['map']
+                except (OSError, ValueError, KeyError):
+                    qm = {}
+        for pid in later:
+            scale_one(pid)
         res = dict(counts=dict(cnt), mean_converted=round(sum(chg_f) / len(chg_f), 2) if chg_f else 0, mean_scaled=round(sum(chg_s) / len(chg_s), 2) if chg_s else 0, months=mo)
         if dry or not (writes or profs):
             JOB = dict(state='done', dry=True, result=res, secs=round(time.time() - t0, 1))

@@ -231,6 +231,54 @@ def preview(pb, i, pos, ea_db=None, row=None, fm_text=None, target=None, fm_cali
     return d
 
 
+QGROUP = {0: 'GK', 1: 'CB', 2: 'FB', 3: 'FB', 4: 'DM', 5: 'CM', 6: 'AM', 7: 'AM', 8: 'AM', 9: 'W', 10: 'W', 11: 'ST', 12: 'ST'}
+
+
+def _q(v, k):
+    return v[int(round(k * (len(v) - 1) / 100.0))]
+
+
+def qmap_fit(pairs, nmin=200):
+    """quantile mapping per attribute and position group (field players also all together as 'F'): the original values of the players that have a source
+    -> their converted values. pairs: [(pos, original attrs, converted attrs)] -> {group: {attribute: [original quantiles, converted quantiles]}}"""
+    by = {}
+    for pos, o, n in pairs:
+        for g in {QGROUP.get(pos, 'CM'), 'GK' if pos == 0 else 'F'}:
+            by.setdefault(g, []).append((o, n))
+    out = {}
+    for g, L in by.items():
+        if len(L) >= nmin:
+            out[g] = {a: [[_q(sorted(o[a] for o, _ in L), k) for k in range(101)], [_q(sorted(n[a] for _, n in L), k) for k in range(101)]] for a in AB}
+    return out
+
+
+def qmap_apply(qm, pos, att):
+    """the values of a player without a source, put on the scale of the converted players (monotone; beyond the ends the step at the end goes on)"""
+    m = qm.get(QGROUP.get(pos, 'CM')) or qm.get('GK' if pos == 0 else 'F')
+    if not m:
+        return dict(att)
+    out = {}
+    for a in AB:
+        xs, ys = m[a]
+        pts = {}
+        for x, y in zip(xs, ys):   # equal original values (whole numbers): the mean of their converted values
+            pts.setdefault(x, []).append(y)
+        px = sorted(pts)
+        py = [sum(pts[x]) / len(pts[x]) for x in px]
+        for i in range(1, len(py)):
+            py[i] = max(py[i], py[i - 1])
+        v = att[a]
+        if v <= px[0]:
+            r = v - px[0] + py[0]
+        elif v >= px[-1]:
+            r = v - px[-1] + py[-1]
+        else:
+            j = next(i for i in range(1, len(px)) if px[i] >= v)
+            r = py[j - 1] + (py[j] - py[j - 1]) * (v - px[j - 1]) / (px[j] - px[j - 1])
+        out[a] = max(40, min(99, int(round(r))))
+    return out
+
+
 # the game rates players about this much higher than EA FC (mean over the players that are in both, by age): used to bring players that are not in the EA FC export to the EA level
 AGE_OFF = [(18, 2.3), (19, 3.5), (20, 3.9), (21, 4.1), (22, 4.2), (23, 4.4), (25, 4.2), (28, 3.9), (31, 3.6), (99, 3.3)]
 
@@ -242,13 +290,18 @@ def age_offset(age):
     return 3.3
 
 
-def scale_player(pb, i, pos, age, cur=None, months=0, pid=None, edits=None, form=None, devf=1.0, fit=True):
+def scale_player(pb, i, pos, age, cur=None, months=0, pid=None, edits=None, form=None, devf=1.0, fit=True, qmap=None):
     """a player that is not in the EA FC export: the profile stays, the level goes down by the usual difference of the game to EA FC (fit to the overall of the model;
-    fit=False: the original values stay, only the development is added) -> dict like preview()"""
+    fit=False: the values are mapped by qmap (quantile mapping, see qmap_fit), without one they stay; the development is added) -> dict like preview()"""
     cur = cur or pb.attrs(i)
     o0 = ovr_model(cur, pos)
     tgt = max(40, int(round(o0 - age_offset(age)))) if fit else int(round(o0))
-    fitted0, ch = fit_overall(cur, pos, tgt) if fit else (dict(cur), {a: 0 for a in AB})
+    if fit:
+        fitted0, ch = fit_overall(cur, pos, tgt)
+    else:   # no fit: the quantile mapping (when there is one) puts him on the scale of the converted players
+        fitted0 = qmap_apply(qmap or {}, pos, cur)
+        ch = {a: fitted0[a] - cur[a] for a in AB}
+        tgt = int(round(ovr_model(fitted0, pos)))
     fitted = finish(fitted0, pos, age, tgt, months, pid or 0, edits, form, devf)
     w = wvec(pos)
     rows = [dict(attr=a, cur=cur[a], final=fitted[a], fit=ch[a], oe=round(w[AB.index(a)] * (fitted[a] - cur[a]), 2)) for a in AB]

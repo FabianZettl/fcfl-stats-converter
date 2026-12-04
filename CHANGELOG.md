@@ -3,7 +3,7 @@
 Releases of FCFL - Stats Converter, newest first. (`CHANGES.md` lists what is different from the PES Stats Converter this tool started from.)
 
 ## v0.7.5 - (not released yet)
-* **Real single values:** the fit to the EA FC overall is a switch now (*Fit to the EA FC overall*, off by default). Off: the converted values stay (full backs were lowered by about 3 points on every value, pace included, to meet the EA FC overall), a player that EA FC and the FM list both have gets the mean of both conversions per attribute, players without a source keep their values (only the development is added). The youth bonus, PlayStyle bonuses, a typed target and your own values still count. Toggling it makes the converted players 'convert again' once.
+* **Real single values:** the fit to the EA FC overall is a switch now (*Fit to the EA FC overall*, off by default). Off: the converted values stay (full backs were lowered by about 3 points on every value, pace included, to meet the EA FC overall), a player that EA FC and the FM list both have gets the mean of both conversions per attribute, players without a source are put on the same scale by a quantile mapping per attribute and position group, learned at every whole-database run from the players that have a source (kept as `qmap-<db>.json` in the data folder). The youth bonus, PlayStyle bonuses, a typed target and your own values still count. Toggling it makes the converted players 'convert again' once.
 * FM list of 61,000 players (27,700 with every attribute); FM calibration from 11,400 players: field players 5.8 -> 4.3, keepers 5.7 -> 1.9.
 
 ## v0.7.4 - 2026-11-24
