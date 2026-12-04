@@ -400,6 +400,28 @@ def pos_of(pid):
     return M.pos.get(pid, 5)
 
 
+NAMES = dict(m=None, d={})
+
+
+def source_ok(pid, club, own):
+    """a source player (EA FC / FM, at club) can be this player of the database (at own): not when he has no club here but the source one has (legends of the
+    database are not the active players of the same name), nor when another player of the same name plays at the source's club here and this one does not"""
+    club = (club or '').strip()
+    if not club or 'free' in fcdb.fold(club) or 'without' in fcdb.fold(club):
+        return True
+    if not own:
+        return False
+    k = fcdb.club_key(club)
+    if not k or k & fcdb.club_key(own):
+        return True
+    if NAMES['m'] is not M:
+        NAMES['d'] = collections.defaultdict(list)
+        for q, n in M.name.items():
+            NAMES['d'][fcdb.fold(n)].append(q)
+        NAMES['m'] = M
+    return not any(q != pid and k & fcdb.club_key(base_club(q)) for q in NAMES['d'].get(fcdb.fold(M.name.get(pid, '')), ()))
+
+
 def base_club(pid):
     """club in the starting database: that is the club the EA FC export is about, so players are matched with it"""
     return M.team.get(M.club_of.get(pid), '')
@@ -477,7 +499,7 @@ def ea_conv(pid, row, cur=None):
 
 def rmaps():
     """the rank mappings of FM (EA FC as the tie-break) and of EA FC onto the scale of this database, learned once from the players in both (kept in the data folder)"""
-    key = '3|%s|%s|%d|%d' % (db_key(), getattr(EA, 'base_tag', ''), len(EA.rows), len(fm_list().rows))
+    key = '4|%s|%s|%d|%d' % (db_key(), getattr(EA, 'base_tag', ''), len(EA.rows), len(fm_list().rows))
     if RMAP.get('key') == key:
         return RMAP
     f = os.path.join(DATA, 'rmap-%s.json' % db_key())
@@ -515,7 +537,7 @@ def fm_row(pid):
     if a.startswith('fm:') and a[3:] in l.rows:   # chosen by the user
         return l.rows[a[3:]]
     r = l.find(M.name.get(pid) or '', club_name(pid), M.age.get(pid), M.height.get(pid), nat_names().get(M.pb.nationality(M.pb.index[pid]))) if len(l) else None
-    return r if r is not None and fmdb.plausible(r, pos_of(pid)) else None   # a row that does not fit his position is another player
+    return r if r is not None and fmdb.plausible(r, pos_of(pid)) and source_ok(pid, r.get('Club'), club_name(pid)) else None   # a row that does not fit his position / at another club is another player
 
 
 def sofifa_missing(row, pos):
@@ -743,6 +765,8 @@ def match(pid):
                     if len(c) == 1:
                         m = dict(status='ok', row=c[0], candidates=[], why='date of birth / nation of the FM list')
                         break
+        if m['status'] == 'ok' and not source_ok(pid, m['row'].get('club'), base_club(pid)):
+            m = dict(status='none', row=None, candidates=[], why='a player of the same name at another club')
         MATCH[pid] = m
     return m
 
