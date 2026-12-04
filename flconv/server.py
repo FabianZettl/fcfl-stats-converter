@@ -54,7 +54,7 @@ DEF = dict(
 CFG = dict(DEF)
 LOCK = threading.Lock()
 SET_FILE = os.path.join(DATA, 'settings.json')
-SET = dict(mode='db', dbpath='', date='', bridge='', modules='', savedir='', edit_manual=False, live=True, ovr_fit=False)   # ovr_fit: fit the attributes to the overall of EA FC (off: the converted values stay as they are, EA FC and FM mixed); mode: 'db' = the database file, 'ml' = a running Master League through Gaffer
+SET = dict(mode='db', dbpath='', date='', bridge='', modules='', savedir='', edit_manual=False, live=True, ovr_fit=False, values='real')   # values: 'real' = realistic values (EA FC and FM averaged, no fit to the overall, no youth bonus, no development), 'ea' = EA FC values only, 'fm' = FM values only; ovr_fit: in 'ea' / 'fm' fit the attributes to the overall of EA FC; mode: 'db' = the database file, 'ml' = a running Master League through Gaffer
 CFG['gaffer'] = 'http://127.0.0.1:8767'
 
 
@@ -71,7 +71,10 @@ def resolve_pesdb(p):
 
 def settings_load():
     try:
-        SET.update(json.load(open(SET_FILE)))
+        d = json.load(open(SET_FILE))
+        if d.get('ovr_fit') and 'values' not in d:   # settings from before the value modes with the fit on: EA FC values as before
+            d['values'] = 'ea'
+        SET.update(d)
     except Exception:
         pass
     r = resolve_pesdb(SET.get('dbpath'))
@@ -340,6 +343,11 @@ def values_date():
     return tuple(dd) if dd and len(dd) == 3 and dd[0] else timeshift.BASE
 
 
+def mmonths(mode):
+    """the development to the write date: none for realistic values (they are the values of now)"""
+    return 0 if mode == 'real' else months()
+
+
 def months():
     return round(max(-36.0, min(120.0, timeshift.months_between(values_date(), target_date()))), 2)
 
@@ -558,7 +566,19 @@ def assign_load():
 
 
 ASSIGN = {}   # pid -> EA FC id chosen by the user; kept, so that the player is found again without asking
-SRC = {}   # pid -> 'fm': the user converts this player from the FM list although EA FC has him (the tab on the player page); kept like the assignment
+SRC = {}   # pid -> 'ea' / 'fm' / 'real': the values the user chose for this player on the tab of the player page when it differs from the setting; kept like the assignment
+MODES = ('real', 'ea', 'fm')
+
+
+def vmode(pid=None):
+    """the values a player is converted with: his tab choice, else the setting (realistic by default)"""
+    m = SRC.get(str(pid)) if pid is not None else None
+    return m if m in MODES else SET.get('values') if SET.get('values') in MODES else 'real'
+
+
+def fit_on(mode):
+    """the fit to the EA FC overall: never for realistic values, else the switch"""
+    return mode != 'real' and bool(SET.get('ovr_fit'))
 
 
 def src_file():
@@ -566,8 +586,8 @@ def src_file():
 
 
 def src_set(pid, v):
-    if v == 'fm':
-        SRC[str(pid)] = 'fm'
+    if v in MODES and v != vmode():
+        SRC[str(pid)] = v
     else:
         SRC.pop(str(pid), None)
     os.makedirs(DATA, exist_ok=True)
@@ -724,10 +744,12 @@ def sig_of(pid, src, youth):
     if src == 'FM list':   # the row of the list and its values: a new export of the list converts the player again
         fr = fm_row(pid)
         sid = 'FM%s|%s' % (fr['UID'], sorted(fmdb.raw(fr).items())) if fr else src
-    if not SET.get('ovr_fit'):   # no fit to the overall: other values, and an EA FC player is mixed with his FM row
+    mode = vmode(pid)
+    sid += '|' + mode + ('|fit' if fit_on(mode) else '')
+    if mode == 'real':   # realistic: an EA FC player is mixed with his FM row
         fr = fm_row(pid) if src == 'EA FC' else None
-        sid += '|nofit' + ('|FM%s|%s' % (fr['UID'], sorted(fmdb.raw(fr).items())) if fr is not None and fmdb.complete(fr) else '')
-    return hashlib.md5(('%s|%d|%d|p%d|s%d' % (sid, int(bool(youth)), int(months() // 3), int(YF.get('profile', True)), {'off': 0, 'add': 1, 'replace': 2}.get(YF.get('skills'), 0) + 4 * int(bool(YF.get('psboost')))) + '|f%s' % sorted((form_attr(pid) or {}).items()) + '|d%.2f' % form_dev(pid)).encode()).hexdigest()[:10]
+        sid += ('|FM%s|%s' % (fr['UID'], sorted(fmdb.raw(fr).items())) if fr is not None and fmdb.complete(fr) else '')
+    return hashlib.md5(('%s|%d|%d|p%d|s%d' % (sid, int(bool(youth)) * (mode != 'real'), int(mmonths(mode) // 3), int(YF.get('profile', True)), {'off': 0, 'add': 1, 'replace': 2}.get(YF.get('skills'), 0) + 4 * int(bool(YF.get('psboost')))) + '|f%s' % sorted((form_attr(pid) or {}).items()) + '|d%.2f' % form_dev(pid)).encode()).hexdigest()[:10]
 
 
 def jentry(pid, src, att):
@@ -750,7 +772,7 @@ def unchanged(pid, cur, youth, jn):
     if not j or not j.get('sig') or not near(cur, j):
         return False
     ok = match(pid)['status'] == 'ok'
-    if (j['src'] == 'scaled' and ok) or (j['src'] == 'FM list' and ok and SRC.get(str(pid)) != 'fm') or (j['src'] == 'EA FC' and not ok):   # EA FC found / lost since (an FM list player is kept if the user chose it)
+    if (j['src'] == 'scaled' and ok) or (j['src'] == 'FM list' and ok and vmode(pid) != 'fm') or (j['src'] == 'EA FC' and not ok):   # EA FC found / lost since (an FM list player is kept if the user chose it)
         return False
     return j['sig'] == sig_of(pid, j['src'], youth)
 
@@ -1142,7 +1164,8 @@ def preview(body):
     fmr = fm_row(pid)
     fm_ok = fmr is not None and fmdb.complete(fmr)
     from_list = False
-    want = 'fm' if str(body.get('db_id') or '').startswith('fm:') else body.get('source') or SRC.get(str(pid))   # the tab of the player page / what the user chose for this player before
+    mode = body.get('source') if body.get('source') in MODES else vmode(pid)   # the tab of the player page / what the user chose for this player before / the setting
+    want = 'fm' if str(body.get('db_id') or '').startswith('fm:') else mode
     if row is not None and not fm and fm_ok and sofifa_missing(row, pos_of(pid)):   # the standard database has holes for this player: the FM list takes over
         want = 'fm'
     if want == 'fm' and not fm and fm_ok:   # EA FC has him, but the user wants the FM values
@@ -1154,18 +1177,21 @@ def preview(body):
         return dict(ok=False, status=m['status'], msg='Not found in the database.' if m['status'] == 'none' else 'Several players or an uncertain match: choose one.',
                     candidates=candidates(pid))
     target = body.get('target')
-    fit = bool(SET.get('ovr_fit'))
-    mix = fmdb.page_text(fmr) if (not fit and row is not None and not fm and fm_ok) else None   # EA FC and FM both there: the mean of both conversions
+    fit = fit_on(mode)
+    real = mode == 'real'   # realistic values: no fit to the overall, no youth bonus, no development; EA FC and FM both there: the mean of both conversions
+    mix = fmdb.page_text(fmr) if (real and row is not None and not fm and fm_ok) else None
     yb = 0
-    if target is None and row is not None and body.get('youth', True):
+    if real:   # a typed target overall is a fit to the overall: not with realistic values
+        body, target = dict(body, target=None), None
+    if target is None and row is not None and body.get('youth', True) and not real:
         yb = youth_bonus(pid, row['rating'], row.get('potential'), row['raw'].get('growth_profile'))
         target = row['rating'] + yb if (yb and fit) else None
     if target is None and fm and not convert.sofifa.is_fm(fm):   # SoFIFA page: its overall (and potential) are the target
         pg = convert.sofifa.parse_page(fm)
         if pg.get('overall'):
-            yb = youth_bonus(pid, pg['overall'], pg.get('potential')) if body.get('youth', True) else 0
+            yb = youth_bonus(pid, pg['overall'], pg.get('potential')) if body.get('youth', True) and not real else 0
             target = pg['overall'] + yb if fit else None
-    mo = months()
+    mo = mmonths(mode)
     boost = playstyle.boosts(playstyle.parse(row['raw'].get('playstyles'))) if (row and not fm and body.get('psboost')) else None
     want = body.get('target')   # a target typed by the user is the overall AFTER the development: the fit is moved by the difference (the development comes on top of the fit)
     tg = target
@@ -1196,7 +1222,7 @@ def preview(body):
         p['profile'] = profile_for(pid, row if not fm else None, body.get('pedits'), fmr)
         if from_list:
             p['source'], p['fm_list'] = 'FM list', True
-        p['sources'] = dict(ea=ea_row is not None, fm=fm_ok, active='fm' if from_list else 'ea' if row is not None else 'page')
+        p['sources'] = dict(ea=ea_row is not None, fm=fm_ok, active=mode, used='fm' if from_list else 'ea' if row is not None else 'page')
         mode = body.get('skills', 'off')
         has_ps = bool(row and not fm and playstyle.parse(row['raw'].get('playstyles')))
         p['skillset'] = skillset_for(pid, row if not fm else None, mode) if has_ps else values_traits_for(pid, p['final'], mode, row, paste=bool(fm))
@@ -1298,7 +1324,7 @@ def apply(body):
     r = commit(writes, srcs, names, profs)
     if r.get('ok'):
         for pid, ch in choices.items():   # the source the user chose on the tab is remembered for this player
-            if ch.get('source') in ('ea', 'fm') and (pid in writes or pid in profs):
+            if ch.get('source') in MODES and (pid in writes or pid in profs):
                 src_set(pid, ch['source'])
     if SET['mode'] == 'ml' and names:
         r['skipped'] = dict(names=len(names))   # names, height, weight and foot are not written into the running game
@@ -1645,7 +1671,7 @@ def bulk_job(rest, youth, dry, profile=True, skills='off', psboost=False):
     writes, srcs = {}, {}
     cnt = collections.Counter()
     chg_f, chg_s = [], []
-    mo = months()
+    real = not fit_on(vmode())   # no fit: the players without a source are mapped onto the scale of the converted ones (quantile mapping)
     JOB = dict(state='running', done=0, total=pb.n, dry=dry, t=t0)
     try:
         def scale_one(pid):
@@ -1655,7 +1681,7 @@ def bulk_job(rest, youth, dry, profile=True, skills='off', psboost=False):
                 cnt['already'] += 1
                 return
             # always from the ORIGINAL values (players_base.bin), never from what is in the database now: a second run gives the same result instead of scaling down again
-            p = convert.scale_player(pb, pb.index[pid], pos_of(pid), M.age.get(pid), cur=M.base_attrs.get(pid) or pb.attrs(pb.index[pid]), months=mo, pid=pid, form=form_attr(pid), devf=form_dev(pid), fit=bool(SET.get('ovr_fit')), qmap=qm)
+            p = convert.scale_player(pb, pb.index[pid], pos_of(pid), M.age.get(pid), cur=M.base_attrs.get(pid) or pb.attrs(pb.index[pid]), months=mmonths(vmode(pid)), pid=pid, form=form_attr(pid), devf=form_dev(pid), fit=fit_on(vmode(pid)), qmap=qm)
             if p['final'] == cur:
                 cnt['already'] += 1
                 return
@@ -1690,7 +1716,7 @@ def bulk_job(rest, youth, dry, profile=True, skills='off', psboost=False):
                 if skills != 'off' and p.get('skillset'):
                     pr.update({k: v['new'] for k, v in p['skillset'].items()})
                     cnt['skills'] += 1
-                if not SET.get('ovr_fit') and p.get('rows'):   # converted value before the development: a pair for the quantile mapping of the players without a source
+                if real and p.get('rows'):   # converted value before the development: a pair for the quantile mapping of the players without a source
                     pairs.append((pos_of(pid), M.base_attrs.get(pid) or pb.attrs(i), {r['attr']: r['final'] - r.get('ts', 0) for r in p['rows']}))
                 if same:   # converted earlier: only what changed in the profile (new PlayStyles, positions ...), the attributes stay
                     p['final'] = cur
@@ -1709,7 +1735,7 @@ def bulk_job(rest, youth, dry, profile=True, skills='off', psboost=False):
                 later.append(pid)
             else:
                 cnt['kept'] += 1
-        if later and not SET.get('ovr_fit'):   # learned on every run from the players converted now; too few (most were done before): the one of the last run
+        if later and real:   # learned on every run from the players converted now; too few (most were done before): the one of the last run
             qf = os.path.join(DATA, 'qmap-%s.json' % db_key())
             qm = convert.qmap_fit(pairs) if len(pairs) >= 2000 else {}
             if qm:
@@ -1721,7 +1747,7 @@ def bulk_job(rest, youth, dry, profile=True, skills='off', psboost=False):
                     qm = {}
         for pid in later:
             scale_one(pid)
-        res = dict(counts=dict(cnt), mean_converted=round(sum(chg_f) / len(chg_f), 2) if chg_f else 0, mean_scaled=round(sum(chg_s) / len(chg_s), 2) if chg_s else 0, months=mo)
+        res = dict(counts=dict(cnt), mean_converted=round(sum(chg_f) / len(chg_f), 2) if chg_f else 0, mean_scaled=round(sum(chg_s) / len(chg_s), 2) if chg_s else 0, months=mmonths(vmode()))
         if dry or not (writes or profs):
             JOB = dict(state='done', dry=True, result=res, secs=round(time.time() - t0, 1))
             return
@@ -2008,7 +2034,7 @@ def settings_view():
     br = bridge_dir()
     gd = gaffer_date() if SET['mode'] == 'ml' else None
     return dict(ok=True, mode=SET['mode'], dbpath=SET.get('dbpath'), pesdb=r, db_ok=bool(r), loaded=M is not None, date=SET.get('date') or '', data_dir=DATA,
-                savedir=SET.get('savedir') or '', edit_manual=bool(SET.get('edit_manual')), live_data=bool(SET.get('live', True)), ovr_fit=bool(SET.get('ovr_fit')), modules=modules_dir(), module=MOD['state'], bridge=br, bridge_ok=bool(br and os.path.isfile(os.path.join(br, 'growth.csv'))), gaffer_date=('%02d.%02d.%d' % gd[::-1]) if gd else None,
+                savedir=SET.get('savedir') or '', edit_manual=bool(SET.get('edit_manual')), live_data=bool(SET.get('live', True)), ovr_fit=bool(SET.get('ovr_fit')), values=vmode(), modules=modules_dir(), module=MOD['state'], bridge=br, bridge_ok=bool(br and os.path.isfile(os.path.join(br, 'growth.csv'))), gaffer_date=('%02d.%02d.%d' % gd[::-1]) if gd else None,
                 target='%02d.%02d.%d' % td[::-1], base='%02d.%02d.%d' % values_date()[::-1], base_date=SET.get('base_date') or '', base_iso='%d-%02d-%02d' % values_date(), months=months(), players=M.pb.n if M else 0, live=len(live_attrs()) if SET['mode'] == 'ml' else 0)
 
 
@@ -2038,6 +2064,8 @@ def settings_set(body):
             SET['edit_manual'] = bool(body['edit_manual'])
         if 'ovr_fit' in body:
             SET['ovr_fit'] = bool(body['ovr_fit'])
+        if body.get('values') in MODES:
+            SET['values'] = body['values']
         if 'date' in body:
             SET['date'] = str(body['date'] or '')
         if 'base_date' in body:   # '' = automatic (the date of the standard database / of the newest update)
