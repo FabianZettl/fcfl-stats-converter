@@ -1,6 +1,7 @@
 """The conversion of an EA FC player (or of the page of FMInside) to the attributes of the game database - (formulas of the PES Stats Converter, scale of
 the game, position balance, keeper model), but the overall of the player is the overall of the source (EA FC rating): the attributes are fitted to it, the current overall of the
 game is not considered."""
+import bisect
 import json
 import os
 import re
@@ -139,10 +140,11 @@ def finish(fitted, pos, age, rating, months, pid, edits, form=None, devf=1.0):
     return sh
 
 
-def preview(pb, i, pos, ea_db=None, row=None, fm_text=None, target=None, fm_calib=None, cur=None, months=0, age=None, pid=None, edits=None, boost=None, form=None, devf=1.0, fit=True, bonus=0, mix=None):
+def preview(pb, i, pos, ea_db=None, row=None, fm_text=None, target=None, fm_calib=None, cur=None, months=0, age=None, pid=None, edits=None, boost=None, form=None, devf=1.0, fit=True, bonus=0, mix=None, vals=None):
     """-> dict(ok, rows, steps, ...) for the record i of Player.bin; cur: current values (default: Player.bin), months: development to the date of the write.
     fit=False: the attributes are not fitted to the overall of the source (only a typed target or the youth bonus moves them); mix: FM page text, every attribute is the mean of the
-    EA FC and the FM conversion"""
+    EA FC and the FM conversion; vals: {attr: value} already on the scale of the database (rank mapping, rmap_apply): they replace the conversion (no position
+    correction, no FM calibration)"""
     gk = pos == 0
     cur = cur or pb.attrs(i)
     d = dict(ok=True, pos=pos, ovr_cur=int(round(ovr_model(cur, pos))))
@@ -168,7 +170,7 @@ def preview(pb, i, pos, ea_db=None, row=None, fm_text=None, target=None, fm_cali
             i = fm_text.find('Crossing')
             return dict(ok=False, msg='The FM page lacks: %s. Text around "Crossing" (for the bug report): %s' % (', '.join(miss[:6]), repr(fm_text[max(0, i - 10):i + 40]) if i >= 0 else 'not in the text'))
         stats = sofifa.convert_fm(raw, gk, pos, raw.get('overall'))
-        nsmp, sh = fm_cal(fm_calib, gk) if fm_calib else (0, {})
+        nsmp, sh = fm_cal(fm_calib, gk) if (fm_calib and not vals) else (0, {})
         d['fm'] = dict(n=nsmp, active=bool(sh))
         d['fm_est'] = raw.get('_est') or []
         d['source'] = 'FMInside'
@@ -188,6 +190,9 @@ def preview(pb, i, pos, ea_db=None, row=None, fm_text=None, target=None, fm_cali
     else:
         return dict(ok=False, msg='No source.')
     ex = (sofifa.explain_gk(xraw) if gk else sofifa.explain(xraw)) if xraw is not None else {}
+    if vals:
+        stats = dict(stats, **vals)
+        d['ranked'] = True
     fmc = {}
     if mix and xraw is not None:   # the FM conversion of the same player (calibrated, keepers apart); field players: only the 20 field attributes (FM has no keeper values for them)
         q = preview(pb, i, pos, fm_text=mix, fm_calib=fm_calib, cur=cur)
@@ -197,7 +202,7 @@ def preview(pb, i, pos, ea_db=None, row=None, fm_text=None, target=None, fm_cali
     sc, fin0 = {}, {}
     for a in AB:
         v0 = stats.get(a, cur[a])
-        v, pcd, pbd = poscal.correct(pos, a, v0) if (xraw is not None and not gk) else (v0, 0, 0)
+        v, pcd, pbd = poscal.correct(pos, a, v0) if (xraw is not None and not gk and not vals) else (v0, 0, 0)
         if sh.get(a):
             v2 = fm_apply(sh, a, v)
             pcd += v2 - v
@@ -236,6 +241,72 @@ QGROUP = {0: 'GK', 1: 'CB', 2: 'FB', 3: 'FB', 4: 'DM', 5: 'CM', 6: 'AM', 7: 'AM'
 
 def _q(v, k):
     return v[int(round(k * (len(v) - 1) / 100.0))]
+
+
+PHYS = ('Speed', 'Acceleration', 'Stamina', 'Jump', 'PhysicalContact')   # body values: one scale for all field players, never per position group
+
+
+def rmap_fit(samples, nmin=200, tol=2.0):
+    """rank mapping onto the scale of the game's database, learned on the players that are in the source AND in the database (the same players on both sides).
+    samples: [(pos, x {attr: value of the source}, e {attr: EA FC conversion} or None, fl {attr: original value of the database})].
+    The players are ranked by (x, percentile of e): the source decides the order, EA FC only orders players with the same source value (FM steps), without EA FC
+    a player sits in the middle of his step. The rank is then read off the database values of the same players. One mapping for all field players (and one
+    for keepers); a position group gets its own for an attribute only when the shared one moves the group's mean by more than tol (body values never).
+    -> {'GK'|'F'|group: {attr: dict(ep=[101 quantiles of e], k=[[x, p]...] sorted, y=[...] sorted)}, 'use': {group: [attrs that take the group mapping]}}"""
+    def fit(L, a):
+        es = sorted(e[a] for _, _, e, _ in L if e and e.get(a) is not None)
+        ep = [_q(es, k) for k in range(101)] if es else []
+        return dict(ep=ep, k=sorted([x[a], _pct(ep, e.get(a) if e else None)] for _, x, e, _ in L), y=sorted(f[a] for _, _, _, f in L))
+    by = {}
+    for sm in samples:
+        by.setdefault('GK' if sm[0] == 0 else 'F', []).append(sm)
+        by.setdefault(QGROUP.get(sm[0], 'CM'), []).append(sm)
+    out, use = {}, {}
+    for g in ('F', 'GK'):
+        if len(by.get(g, ())) >= nmin:
+            out[g] = {a: fit(by[g], a) for a in (AB if g == 'GK' else AB[:20])}
+    for g, L in by.items():
+        if g in ('F', 'GK') or g == 'GK' or len(L) < nmin or 'F' not in out:
+            continue
+        for a in AB[:20]:
+            if a in PHYS:
+                continue
+            moved = sum(_rget(out['F'][a], x[a], _pct(out['F'][a]['ep'], e.get(a) if e else None)) - f[a] for _, x, e, f in L) / len(L)
+            if abs(moved) > tol:
+                out.setdefault(g, {})[a] = fit(L, a)
+                use.setdefault(g, []).append(a)
+    out['use'] = use
+    return out
+
+
+def _pct(ep, v):
+    """percentile (0..1) of v among the quantiles ep; None (no EA FC value): the middle"""
+    if v is None or not ep:
+        return 0.5
+    lo, hi = bisect.bisect_left(ep, v), bisect.bisect_right(ep, v)
+    return (lo + hi) / 2.0 / len(ep)
+
+
+def _rget(m, x, p):
+    k, y = m['k'], m['y']
+    j = bisect.bisect_left(k, [x, p])
+    return y[int(round(j * (len(y) - 1) / float(len(k))))] if y else x
+
+
+def rmap_apply(rm, pos, x, e=None):
+    """{attr: value on the scale of the database} for a player with source values x (and EA FC conversion e, or None); attributes the mapping lacks: not in the result"""
+    gk = pos == 0
+    base = rm.get('GK' if gk else 'F')
+    if not base:
+        return {}
+    g = QGROUP.get(pos, 'CM')
+    own = set(rm.get('use', {}).get(g, ())) if not gk else set()
+    out = {}
+    for a in (AB if gk else AB[:20]):
+        m = rm[g][a] if a in own else base[a]
+        if a in x:
+            out[a] = max(40, min(99, int(_rget(m, x[a], _pct(m['ep'], e.get(a) if e else None)))))
+    return out
 
 
 def qmap_fit(pairs, nmin=200):

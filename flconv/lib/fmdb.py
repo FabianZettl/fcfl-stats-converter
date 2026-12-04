@@ -199,3 +199,44 @@ def height_of(r):
 def height(r):
     h = _int(r.get('Height'))
     return h if h and 140 <= h <= 230 else None
+
+
+# FM roles (FMInside names) -> playing style of the game (index of plbin.STYLES); a role that has no style of its own is not listed
+ROLE_STYLE = {
+    'Poacher': 1, 'Channel Forward': 2, 'Centre Forward': 3, 'Target Forward': 13, 'Deep-Lying Forward': 6, 'False Nine': 6, 'Second Striker': 6,
+    'Inside Forward': 4, 'Wide Forward': 4, 'Winger': 19, 'Wide Midfielder': 19, 'Inside Winger': 18, 'Playmaking Winger': 14,
+    'Advanced Playmaker (AMC)': 5, 'Free Role': 5, 'Attacking Midfielder (AMC)': 6, 'Channel Midfielder (AMC)': 6,
+    'Advanced Playmaker': 14, 'Midfield Playmaker': 14, 'Attacking Midfielder': 6,
+    'Box-To-Box Midfielder': 7, 'Central Midfielder': 7, 'Channel Midfielder': 7, 'Wide Central Midfielder': 7,
+    'Deep-Lying Playmaker': 20, 'Box-To-Box Playmaker': 20, 'Defensive Midfielder': 8, 'Half Back': 8,
+    'No-Nonsense Centre-Back': 9, 'Ball-Playing Centre-Back': 15, 'Wide Centre-Back': 15, 'Advanced Centre-Back': 10, 'Overlapping Centre-Back': 10,
+    'Full-Back': 12, 'Wing-Back': 11, 'Advanced Wing-Back': 11, 'Wing-Back (Wide)': 11, 'Advanced Wing-Back (Wide)': 11, 'Playmaking Wing-Back': 11, 'Playmaking Wing-Back (Wide)': 11,
+    'Inside Wing-Back': 21, 'Inside Wing-Back (Wide)': 21, 'Inside Full-Back': 21,
+    'Goalkeeper': 17, 'No-Nonsense Goalkeeper': 17, 'Ball-Playing Goalkeeper': 16,
+}
+# playing styles the game allows per position (0 GK ... 12 CF)
+STYLES_AT = ([16, 17], [15, 9, 10], [11, 12, 21], [11, 12, 21], [8, 9, 20, 7], [7, 6, 20, 14, 9], [4, 18, 19, 14, 7], [4, 18, 19, 14, 7], [5, 6, 14],
+             [4, 18, 19, 14], [4, 18, 19, 14], [5, 6, 14, 2, 1], [1, 2, 3, 13])
+
+
+def roles(r):
+    """[(FM role, FMInside score)] of the row, best first"""
+    out = []
+    for x in (r.get('Roles (FMInside score)') or '').split('|'):
+        m = re.match(r'\s*(.*?)\s+([\d.]+)\s*$', x)
+        if m:
+            out.append((m.group(1), float(m.group(2))))
+    return sorted(out, key=lambda t: -t[1])
+
+
+def style_for(r, pos, cur=None, tie=1.0):
+    """the playing style from the FM roles: the best rated role whose style the game allows at pos -> (style index, role, source) or (None, None, None);
+    the style he has (cur) stays when one of his roles is that style and rated within tie of the best (source 'fl_original'), else source 'fm_rolle'"""
+    ok = STYLES_AT[pos] if 0 <= pos < 13 else ()
+    best = [(x, role, ROLE_STYLE[role]) for role, x in roles(r) if ROLE_STYLE.get(role) in ok]
+    if not best:
+        return None, None, None
+    for x, role, s in best:
+        if s == cur and x >= best[0][0] - tie:
+            return s, role, 'fl_original'
+    return best[0][2], best[0][1], 'fm_rolle'

@@ -466,6 +466,48 @@ def nat_names():
     return NAT['map']
 
 
+RMAP = {}
+
+
+def ea_conv(pid, row, cur=None):
+    """the EA FC conversion of a player (no fit, no development): {attr: value} or None"""
+    p = convert.preview(M.pb, M.pb.index[pid], pos_of(pid), EA, row, cur=cur or cur_attrs(pid), fit=False)
+    return {r['attr']: r['conv'] for r in p['rows']} if p.get('ok') else None
+
+
+def rmaps():
+    """the rank mappings of FM (EA FC as the tie-break) and of EA FC onto the scale of this database, learned once from the players in both (kept in the data folder)"""
+    key = '3|%s|%s|%d|%d' % (db_key(), getattr(EA, 'base_tag', ''), len(EA.rows), len(fm_list().rows))
+    if RMAP.get('key') == key:
+        return RMAP
+    f = os.path.join(DATA, 'rmap-%s.json' % db_key())
+    try:
+        d = json.load(open(f))
+        if d.get('key') == key:
+            RMAP.clear()
+            RMAP.update(d)
+            return RMAP
+    except (OSError, ValueError):
+        pass
+    sf, se = [], []
+    for pid in M.pb.ids:
+        i = M.pb.index[pid]
+        pos = pos_of(pid)
+        orig = M.base_attrs.get(pid) or M.pb.attrs(i)
+        m = match(pid)
+        e = ea_conv(pid, m['row'], orig) if m['status'] == 'ok' else None
+        fr = fm_row(pid)
+        if fr is not None and fmdb.complete(fr):
+            sf.append((pos, convert.sofifa.fm_composite(fmdb.raw(fr), pos == 0), e, orig))
+        if e:
+            se.append((pos, e, None, orig))
+    RMAP.clear()
+    RMAP.update(key=key, fm=convert.rmap_fit(sf), ea=convert.rmap_fit(se), n=dict(fm=len(sf), ea=len(se)))
+    os.makedirs(DATA, exist_ok=True)
+    json.dump(RMAP, open(f, 'w'))
+    return RMAP
+
+
 def fm_row(pid):
     """the row of the FM list for a player of the database, or None"""
     l = fm_list()
@@ -745,10 +787,7 @@ def sig_of(pid, src, youth):
         fr = fm_row(pid)
         sid = 'FM%s|%s' % (fr['UID'], sorted(fmdb.raw(fr).items())) if fr else src
     mode = vmode(pid)
-    sid += '|' + mode + ('|fit' if fit_on(mode) else '')
-    if mode == 'real':   # realistic: an EA FC player is mixed with his FM row
-        fr = fm_row(pid) if src == 'EA FC' else None
-        sid += ('|FM%s|%s' % (fr['UID'], sorted(fmdb.raw(fr).items())) if fr is not None and fmdb.complete(fr) else '')
+    sid += '|' + mode + ('|fit' if fit_on(mode) else '') + ('|rank3' if mode != 'ea' else '')   # rank mapping onto the database (version)
     return hashlib.md5(('%s|%d|%d|p%d|s%d' % (sid, int(bool(youth)) * (mode != 'real'), int(mmonths(mode) // 3), int(YF.get('profile', True)), {'off': 0, 'add': 1, 'replace': 2}.get(YF.get('skills'), 0) + 4 * int(bool(YF.get('psboost')))) + '|f%s' % sorted((form_attr(pid) or {}).items()) + '|d%.2f' % form_dev(pid)).encode()).hexdigest()[:10]
 
 
@@ -772,7 +811,7 @@ def unchanged(pid, cur, youth, jn):
     if not j or not j.get('sig') or not near(cur, j):
         return False
     ok = match(pid)['status'] == 'ok'
-    if (j['src'] == 'scaled' and ok) or (j['src'] == 'FM list' and ok and vmode(pid) != 'fm') or (j['src'] == 'EA FC' and not ok):   # EA FC found / lost since (an FM list player is kept if the user chose it)
+    if (j['src'] == 'scaled' and ok) or (j['src'] == 'FM list' and ok and vmode(pid) == 'ea') or (j['src'] == 'EA FC' and not ok):   # EA FC found / lost since (an FM list player is kept if the user chose it)
         return False
     return j['sig'] == sig_of(pid, j['src'], youth)
 
@@ -1168,7 +1207,7 @@ def preview(body):
     want = 'fm' if str(body.get('db_id') or '').startswith('fm:') else mode
     if row is not None and not fm and fm_ok and sofifa_missing(row, pos_of(pid)):   # the standard database has holes for this player: the FM list takes over
         want = 'fm'
-    if want == 'fm' and not fm and fm_ok:   # EA FC has him, but the user wants the FM values
+    if want in ('fm', 'real') and not fm and fm_ok:   # FM first (realistic) / the user wants the FM values
         fm, row, from_list = fmdb.page_text(fmr), None, True
     if not fm and row is None and fmr is not None and fmdb.complete(fmr) and match(pid)['status'] in ('none', 'ambiguous'):   # no EA FC / SoFIFA data, or an uncertain match (the page still offers the EA FC candidates): the FM list is the fallback, converted like a pasted FMInside page
         fm, from_list = fmdb.page_text(fmr), True
@@ -1179,7 +1218,11 @@ def preview(body):
     target = body.get('target')
     fit = fit_on(mode)
     real = mode == 'real'   # realistic values: no fit to the overall, no youth bonus, no development; EA FC and FM both there: the mean of both conversions
-    mix = fmdb.page_text(fmr) if (real and row is not None and not fm and fm_ok) else None
+    mix = None
+    vals = None
+    if mode in ('real', 'fm') and (from_list or (real and row is not None and not fm)):   # FM / EA FC put on the scale of this database by rank (FM: EA FC orders a step)
+        e = ea_conv(pid, ea_row) if (ea_row is not None and real) else None
+        vals = convert.rmap_apply(rmaps()['fm'], pos_of(pid), convert.sofifa.fm_composite(fmdb.raw(fmr), pos_of(pid) == 0), e) if from_list else convert.rmap_apply(rmaps()['ea'], pos_of(pid), e or {})
     yb = 0
     if real:   # a typed target overall is a fit to the overall: not with realistic values
         body, target = dict(body, target=None), None
@@ -1196,7 +1239,7 @@ def preview(body):
     want = body.get('target')   # a target typed by the user is the overall AFTER the development: the fit is moved by the difference (the development comes on top of the fit)
     tg = target
     for _ in range(4):
-        p = convert.preview(M.pb, i, pos_of(pid), EA, row, fm, tg, CFG['fmcal'], cur=cur_attrs(pid), months=mo, age=age_base(pid), pid=pid, edits=body.get('edits'), boost=boost, form=form_attr(pid), devf=form_dev(pid), fit=fit, bonus=0 if fit else yb, mix=mix)
+        p = convert.preview(M.pb, i, pos_of(pid), EA, row, fm, tg, CFG['fmcal'], cur=cur_attrs(pid), months=mo, age=age_base(pid), pid=pid, edits=body.get('edits'), boost=boost, form=form_attr(pid), devf=form_dev(pid), fit=fit, bonus=0 if fit else yb, mix=mix, vals=vals)
         if want is None or not p.get('ok') or p['ovr_new'] == int(want):
             break
         tg += int(want) - p['ovr_new']
@@ -1210,7 +1253,7 @@ def preview(body):
         p['youth'] = yb
         p['form'] = FORM.get(pid) if SET.get('live', True) else None
         if p['form'] and (p['form'].get('attr') or p['form'].get('devf', 1.0) != 1.0):   # the exact effect on the overall (not rounded): the same conversion without the live data
-            p0 = convert.preview(M.pb, i, pos_of(pid), EA, row, fm, tg, CFG['fmcal'], cur=cur_attrs(pid), months=mo, age=age_base(pid), pid=pid, edits=body.get('edits'), boost=boost, fit=fit, bonus=0 if fit else yb, mix=mix)
+            p0 = convert.preview(M.pb, i, pos_of(pid), EA, row, fm, tg, CFG['fmcal'], cur=cur_attrs(pid), months=mo, age=age_base(pid), pid=pid, edits=body.get('edits'), boost=boost, fit=fit, bonus=0 if fit else yb, mix=mix, vals=vals)
             o1, o0 = convert.ovr_model(p['final'], pos_of(pid)), convert.ovr_model(p0['final'], pos_of(pid))
             p['form'] = dict(p['form'], ovr_real=round(o1 - o0, 2), ovr_with=o1, ovr_without=o0)
         p['age'] = M.age.get(pid)
@@ -2090,6 +2133,22 @@ def settings_set(body):
     return settings_view()
 
 
+def copy_db(dest):
+    """work on a copy: the database files are copied to dest/common/etc/pesdb and the converter switches to it (a career folder is never written; taking the copy
+    over into a career is a step of its own)"""
+    dest = os.path.expanduser(str(dest or '').strip().strip('"'))
+    if not dest or not os.path.isabs(dest):
+        return dict(ok=False, msg='Give the full path of a new folder.')
+    db = os.path.join(dest, 'common', 'etc', 'pesdb')
+    if os.path.exists(os.path.join(db, 'Player.bin')):
+        return dict(ok=False, msg='There is a database in this folder already: choose a new folder.')
+    os.makedirs(db, exist_ok=True)
+    for f in sorted(os.listdir(CFG['pesdb'])):
+        if f.lower().endswith('.bin') and os.path.isfile(os.path.join(CFG['pesdb'], f)):
+            shutil.copy2(os.path.join(CFG['pesdb'], f), os.path.join(db, f))
+    return dict(settings_set(dict(dbpath=dest)), copied=db)
+
+
 def backups():
     d = CFG['backups']
     return [dict(file=f, size=os.path.getsize(os.path.join(d, f)), when=time.strftime('%d.%m.%Y %H:%M:%S', time.localtime(os.path.getmtime(os.path.join(d, f)))))
@@ -2257,6 +2316,8 @@ class H(BaseHTTPRequestHandler):
                 self.send_json(dict(ok=True))
             elif self.path == '/api/restore':
                 self.send_json(restore(body))
+            elif self.path == '/api/copydb':
+                self.send_json(copy_db(body.get('dest')))
             else:
                 self.send_json(dict(ok=False, error='not found'), 404)
         except Exception as ex:
