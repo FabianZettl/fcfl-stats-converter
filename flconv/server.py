@@ -54,7 +54,7 @@ DEF = dict(
 CFG = dict(DEF)
 LOCK = threading.Lock()
 SET_FILE = os.path.join(DATA, 'settings.json')
-SET = dict(mode='db', dbpath='', date='', bridge='', modules='', savedir='', edit_manual=False, live=True)   # mode: 'db' = the database file, 'ml' = a running Master League through Gaffer
+SET = dict(mode='db', dbpath='', date='', bridge='', modules='', savedir='', edit_manual=False, live=True, ovr_fit=False)   # ovr_fit: fit the attributes to the overall of EA FC (off: the converted values stay as they are, EA FC and FM mixed); mode: 'db' = the database file, 'ml' = a running Master League through Gaffer
 CFG['gaffer'] = 'http://127.0.0.1:8767'
 
 
@@ -724,6 +724,9 @@ def sig_of(pid, src, youth):
     if src == 'FM list':   # the row of the list and its values: a new export of the list converts the player again
         fr = fm_row(pid)
         sid = 'FM%s|%s' % (fr['UID'], sorted(fmdb.raw(fr).items())) if fr else src
+    if not SET.get('ovr_fit'):   # no fit to the overall: other values, and an EA FC player is mixed with his FM row
+        fr = fm_row(pid) if src == 'EA FC' else None
+        sid += '|nofit' + ('|FM%s|%s' % (fr['UID'], sorted(fmdb.raw(fr).items())) if fr is not None and fmdb.complete(fr) else '')
     return hashlib.md5(('%s|%d|%d|p%d|s%d' % (sid, int(bool(youth)), int(months() // 3), int(YF.get('profile', True)), {'off': 0, 'add': 1, 'replace': 2}.get(YF.get('skills'), 0) + 4 * int(bool(YF.get('psboost')))) + '|f%s' % sorted((form_attr(pid) or {}).items()) + '|d%.2f' % form_dev(pid)).encode()).hexdigest()[:10]
 
 
@@ -1151,21 +1154,23 @@ def preview(body):
         return dict(ok=False, status=m['status'], msg='Not found in the database.' if m['status'] == 'none' else 'Several players or an uncertain match: choose one.',
                     candidates=candidates(pid))
     target = body.get('target')
+    fit = bool(SET.get('ovr_fit'))
+    mix = fmdb.page_text(fmr) if (not fit and row is not None and not fm and fm_ok) else None   # EA FC and FM both there: the mean of both conversions
     yb = 0
     if target is None and row is not None and body.get('youth', True):
         yb = youth_bonus(pid, row['rating'], row.get('potential'), row['raw'].get('growth_profile'))
-        target = row['rating'] + yb if yb else None
+        target = row['rating'] + yb if (yb and fit) else None
     if target is None and fm and not convert.sofifa.is_fm(fm):   # SoFIFA page: its overall (and potential) are the target
         pg = convert.sofifa.parse_page(fm)
         if pg.get('overall'):
             yb = youth_bonus(pid, pg['overall'], pg.get('potential')) if body.get('youth', True) else 0
-            target = pg['overall'] + yb
+            target = pg['overall'] + yb if fit else None
     mo = months()
     boost = playstyle.boosts(playstyle.parse(row['raw'].get('playstyles'))) if (row and not fm and body.get('psboost')) else None
     want = body.get('target')   # a target typed by the user is the overall AFTER the development: the fit is moved by the difference (the development comes on top of the fit)
     tg = target
     for _ in range(4):
-        p = convert.preview(M.pb, i, pos_of(pid), EA, row, fm, tg, CFG['fmcal'], cur=cur_attrs(pid), months=mo, age=age_base(pid), pid=pid, edits=body.get('edits'), boost=boost, form=form_attr(pid), devf=form_dev(pid))
+        p = convert.preview(M.pb, i, pos_of(pid), EA, row, fm, tg, CFG['fmcal'], cur=cur_attrs(pid), months=mo, age=age_base(pid), pid=pid, edits=body.get('edits'), boost=boost, form=form_attr(pid), devf=form_dev(pid), fit=fit, bonus=0 if fit else yb, mix=mix)
         if want is None or not p.get('ok') or p['ovr_new'] == int(want):
             break
         tg += int(want) - p['ovr_new']
@@ -1179,7 +1184,7 @@ def preview(body):
         p['youth'] = yb
         p['form'] = FORM.get(pid) if SET.get('live', True) else None
         if p['form'] and (p['form'].get('attr') or p['form'].get('devf', 1.0) != 1.0):   # the exact effect on the overall (not rounded): the same conversion without the live data
-            p0 = convert.preview(M.pb, i, pos_of(pid), EA, row, fm, tg, CFG['fmcal'], cur=cur_attrs(pid), months=mo, age=age_base(pid), pid=pid, edits=body.get('edits'), boost=boost)
+            p0 = convert.preview(M.pb, i, pos_of(pid), EA, row, fm, tg, CFG['fmcal'], cur=cur_attrs(pid), months=mo, age=age_base(pid), pid=pid, edits=body.get('edits'), boost=boost, fit=fit, bonus=0 if fit else yb, mix=mix)
             o1, o0 = convert.ovr_model(p['final'], pos_of(pid)), convert.ovr_model(p0['final'], pos_of(pid))
             p['form'] = dict(p['form'], ovr_real=round(o1 - o0, 2), ovr_with=o1, ovr_without=o0)
         p['age'] = M.age.get(pid)
@@ -1680,7 +1685,7 @@ def bulk_job(rest, youth, dry, profile=True, skills='off', psboost=False):
                     cnt['already'] += 1
                     continue
                 # always from the ORIGINAL values (players_base.bin), never from what is in the database now: a second run gives the same result instead of scaling down again
-                p = convert.scale_player(pb, i, pos_of(pid), M.age.get(pid), cur=M.base_attrs.get(pid) or pb.attrs(i), months=mo, pid=pid, form=form_attr(pid), devf=form_dev(pid))
+                p = convert.scale_player(pb, i, pos_of(pid), M.age.get(pid), cur=M.base_attrs.get(pid) or pb.attrs(i), months=mo, pid=pid, form=form_attr(pid), devf=form_dev(pid), fit=bool(SET.get('ovr_fit')))
                 if p['final'] == cur:
                     cnt['already'] += 1
                     continue
@@ -1984,7 +1989,7 @@ def settings_view():
     br = bridge_dir()
     gd = gaffer_date() if SET['mode'] == 'ml' else None
     return dict(ok=True, mode=SET['mode'], dbpath=SET.get('dbpath'), pesdb=r, db_ok=bool(r), loaded=M is not None, date=SET.get('date') or '', data_dir=DATA,
-                savedir=SET.get('savedir') or '', edit_manual=bool(SET.get('edit_manual')), live_data=bool(SET.get('live', True)), modules=modules_dir(), module=MOD['state'], bridge=br, bridge_ok=bool(br and os.path.isfile(os.path.join(br, 'growth.csv'))), gaffer_date=('%02d.%02d.%d' % gd[::-1]) if gd else None,
+                savedir=SET.get('savedir') or '', edit_manual=bool(SET.get('edit_manual')), live_data=bool(SET.get('live', True)), ovr_fit=bool(SET.get('ovr_fit')), modules=modules_dir(), module=MOD['state'], bridge=br, bridge_ok=bool(br and os.path.isfile(os.path.join(br, 'growth.csv'))), gaffer_date=('%02d.%02d.%d' % gd[::-1]) if gd else None,
                 target='%02d.%02d.%d' % td[::-1], base='%02d.%02d.%d' % values_date()[::-1], base_date=SET.get('base_date') or '', base_iso='%d-%02d-%02d' % values_date(), months=months(), players=M.pb.n if M else 0, live=len(live_attrs()) if SET['mode'] == 'ml' else 0)
 
 
@@ -2012,6 +2017,8 @@ def settings_set(body):
             SET['live'] = bool(body['live'])
         if 'edit_manual' in body:
             SET['edit_manual'] = bool(body['edit_manual'])
+        if 'ovr_fit' in body:
+            SET['ovr_fit'] = bool(body['ovr_fit'])
         if 'date' in body:
             SET['date'] = str(body['date'] or '')
         if 'base_date' in body:   # '' = automatic (the date of the standard database / of the newest update)

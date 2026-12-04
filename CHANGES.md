@@ -14,7 +14,7 @@ What is different or new:
 | Scale of the game | none | one shift per attribute (`lib/poscal.py` SHIFT), fitted on 6,411 outfield players that are in the game and in the EA data |
 | Position balance | none | small raise (0 to +3) of the eight attributes that count most for the position (BOOST); values are never lowered because of the position |
 | Goalkeepers | same formulas | a keeper model per attribute (`lib/gkcal.py`, linear, fitted on 619 keepers), because the EA export has no field attributes for keepers |
-| Overall | not considered | the attributes are fitted (at most ±8 per attribute) so that the overall of the game, computed with a model of its own overall formula (`lib/ovr_weights_fl27.json`, RMSE about 0.6), equals the EA FC overall |
+| Overall | not considered | the attributes are fitted (at most ±8 per attribute) so that the overall of the game, computed with a model of its own overall formula (`lib/ovr_weights_fl27.json`, RMSE about 0.6), equals the EA FC overall; a switch (off by default) leaves the converted values as they are and averages EA FC and FM per attribute |
 | Youth | none | optional bonus +1…+3 when the potential is far above the rating, by age |
 | Time | none | development from 01.09.2026 to a date of your choice (`timeshift.py`: yearly change per age and attribute group, personal pace, dither) |
 | Football Manager values | fixed formulas | the same formulas plus a **calibration** from FMInside pages of players that are also in the EA data (per attribute none / shift / affine, chosen by leave-one-out); attributes that FMInside hides or shows as a range (e.g. Determination, Flair: "generated when you start a save") are estimated from related attributes |
