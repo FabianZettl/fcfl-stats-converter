@@ -70,7 +70,7 @@ def main():
             p = server.preview(dict(pid=pid, source='real', skills='off', youth=False))
             new = p['final'] if p.get('ok') else None
         sfl = M.pb.playing_style(i)
-        st, role, ssrc = fmdb.style_for(fmr, pos, plbin.STYLES.index(sfl) if sfl in plbin.STYLES else None) if fm_ok else (None, None, None)
+        st, role, ssrc = fmdb.style_for(fmr, pos, plbin.STYLES.index(sfl) if sfl in plbin.STYLES else None, norm=server.trait_cache()['norm']) if fm_ok else (None, None, None)
         R.append(dict(pid=pid, name=M.name.get(pid, ''), club=server.club_name(pid), pos=pos, grp=convert.QGROUP.get(pos), src=src, fl=orig, old=old_real(pid, row, fmr, orig),
                       new=new, fmr=fmr if fm_ok else None, style_fl=sfl, style_fm=plbin.STYLES[st] if st is not None else None, role=role, ssrc=ssrc or 'profil'))
     # players without a source: the quantile mapping of the whole-database run (learned from the converted players)

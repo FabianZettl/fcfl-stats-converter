@@ -33,7 +33,8 @@ assert 'Heading' in rm2['use'].get('ST', []) and 'Speed' not in rm2['use'].get('
 import fmdb  # noqa: E402
 r = {'Roles (FMInside score)': 'Defensive Midfielder 82.8 | Deep-Lying Playmaker 82.0 | Box-To-Box Midfielder 79.6'}
 assert fmdb.style_for(r, 4) == (8, 'Defensive Midfielder', 'fm_rolle')           # DMF: Anchor Man
-assert fmdb.style_for(r, 4, cur=20) == (20, 'Deep-Lying Playmaker', 'fl_original')   # his Orchestrator is within a point: kept
-assert fmdb.style_for(r, 4, cur=7)[0] == 8                                         # Box-to-Box is 3 points behind: FM decides
+assert fmdb.style_for(r, 4, cur=20) == (20, 'Deep-Lying Playmaker', 'fl_original')   # his Orchestrator is within 2.5 points: kept
+assert fmdb.style_for(r, 4, cur=7)[0] == 8                                         # Box-to-Box is 3.2 points behind: FM decides
+assert fmdb.style_for(r, 4, cur=7, norm={'Defensive Midfielder': 3.0})[0] == 7    # FM rates that role 3 higher for everybody: only 0.2 ahead, he keeps Box-to-Box
 assert fmdb.style_for(r, 12) == (None, None, None)                                 # none of his roles is a style of a centre forward
 print('ok')

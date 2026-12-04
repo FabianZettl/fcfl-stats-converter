@@ -1051,6 +1051,46 @@ def values_traits_for(pid, final, mode, row=None, paste=False):
     return out
 
 
+TRC = {}
+
+
+def trait_cache():
+    """role means of the FM list (fmdb.style_for) and the skill bars per position group of this database (playstyle.quantile_bars, from the original values), once per database"""
+    k = (db_key(), len(fm_list().rows))
+    if TRC.get('k') != k:
+        pb = M.pb
+        TRC.update(k=k, norm=fmdb.role_norm(fm_list().rows.values()),
+                   bars=playstyle.quantile_bars([(pos_of(q), M.base_attrs.get(q) or pb.attrs(pb.index[q]), pb.skills(pb.index[q]) | pb.com_styles(pb.index[q])) for q in pb.ids]))
+    return TRC
+
+
+def real_traits_for(pid, final, mode, fmr=None, row=None):
+    """'Realistic values': skills and COM styles from the EA FC PlayStyles where the entry has them (source 'ea_playstyles'), else those whose score is among as many of his
+    position group as have them in the database (source 'quantil'; at most 10 / 5; names the values cannot tell stay as they are); playing style from the FM roles, changed
+    only when another style leads his own by more than 2.5 points (source 'fm_rolle') -> same form as skillset_for, every entry with 'src'"""
+    if mode not in ('add', 'replace'):
+        return {}
+    pb = M.pb
+    i = pb.index[pid]
+    pos = pos_of(pid)
+    if row and playstyle.parse(row['raw'].get('playstyles')):
+        out = {k: dict(v, src='ea_playstyles') for k, v in skillset_for(pid, row, mode).items()}
+    else:
+        out = {}
+        sk, cm, mg, known = playstyle.quantile_traits(final, pos, trait_cache()['bars'])
+        for key, cur, want, lim in (('skills', pb.skills(i), sk, playstyle.MAX_SKILLS), ('com_styles', pb.com_styles(i), cm, playstyle.MAX_COM)):
+            new = playstyle.cap(cur if mode == 'add' else cur - known, want, 'add', lim, lambda n: mg.get(n, 99))   # what the values cannot tell is kept first
+            if new != cur:
+                out[key] = dict(cur=sorted(cur), new=sorted(new), add=sorted(new - cur), rem=sorted(cur - new), src='quantil')
+    cs = pb.playing_style(i)
+    if fmr is not None and fmdb.complete(fmr):   # the FM roles decide the style (an EA FC PlayStyle style only without them)
+        out.pop('playing_style', None)
+        st, role, src = fmdb.style_for(fmr, pos, plbin.STYLES.index(cs) if cs in plbin.STYLES else None, norm=trait_cache()['norm'])
+        if st is not None and plbin.STYLES[st] != cs:
+            out['playing_style'] = dict(cur=cs, new=plbin.STYLES[st], src=src, role=role)
+    return out
+
+
 def unfilled(pid):
     """a profile that nobody has filled yet (no skills, no COM style, playing style 'Balanced'): a player that is new in the game"""
     pb = M.pb
@@ -1290,9 +1330,12 @@ def preview(body):
         if from_list:
             p['source'], p['fm_list'] = 'FM list', True
         p['sources'] = dict(ea=ea_row is not None, fm=fm_ok, active=mode, used='fm' if from_list else 'ea' if row is not None else 'page')
-        mode = body.get('skills', 'off')
+        vm, mode = mode, body.get('skills', 'off')
         has_ps = bool(row and not fm and playstyle.parse(row['raw'].get('playstyles')))
-        p['skillset'] = skillset_for(pid, row if not fm else None, mode) if has_ps else values_traits_for(pid, p['final'], mode, row, paste=bool(fm))
+        if vm == 'real':
+            p['skillset'] = real_traits_for(pid, p['final'], mode, fmr, ea_row)
+        else:
+            p['skillset'] = skillset_for(pid, row if not fm else None, mode) if has_ps else values_traits_for(pid, p['final'], mode, row, paste=bool(fm))
         if mode in ('add', 'replace'):
             pz = positions_for(pid, p['final'], row if not fm else None, paste=bool(fm), fmr=fmr)
             if pz:
@@ -1753,7 +1796,7 @@ def bulk_job(rest, youth, dry, profile=True, skills='off', psboost=False):
                 cnt['already'] += 1
                 return
             if skills != 'off':   # players that are not in the EA FC data: skills, playing style and positions from their values and position
-                tr = values_traits_for(pid, p['final'], skills)
+                tr = real_traits_for(pid, p['final'], skills) if vmode(pid) == 'real' else values_traits_for(pid, p['final'], skills)
                 pz = positions_for(pid, p['final'], None)
                 if pz:
                     tr['positions'] = pz

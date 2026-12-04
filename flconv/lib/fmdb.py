@@ -229,11 +229,26 @@ def roles(r):
     return sorted(out, key=lambda t: -t[1])
 
 
-def style_for(r, pos, cur=None, tie=1.0):
-    """the playing style from the FM roles: the best rated role whose style the game allows at pos -> (style index, role, source) or (None, None, None);
-    the style he has (cur) stays when one of his roles is that style and rated within tie of the best (source 'fl_original'), else source 'fm_rolle'"""
+def role_norm(rows):
+    """{role: mean FMInside score} over the rows with every value: FM rates some roles higher for everybody (No-Nonsense Centre-Back above Ball-Playing for almost every
+    centre back), style_for compares the roles above these means"""
+    acc = {}
+    for r in rows:
+        if complete(r):
+            for role, x in roles(r):
+                a = acc.setdefault(role, [0.0, 0])
+                a[0] += x
+                a[1] += 1
+    return {k: s / n for k, (s, n) in acc.items()}
+
+
+def style_for(r, pos, cur=None, tie=2.5, norm=None):
+    """the playing style from the FM roles: the best role (score above the role's mean in norm) whose style the game allows at pos -> (style index, role, source) or
+    (None, None, None); the style he has (cur) stays unless the best role of another style is more than tie points ahead of his best role of that style (source
+    'fl_original'), else source 'fm_rolle'"""
     ok = STYLES_AT[pos] if 0 <= pos < 13 else ()
-    best = [(x, role, ROLE_STYLE[role]) for role, x in roles(r) if ROLE_STYLE.get(role) in ok]
+    norm = norm or {}
+    best = sorted(((x - norm.get(role, 0.0), role, ROLE_STYLE[role]) for role, x in roles(r) if ROLE_STYLE.get(role) in ok), reverse=True)
     if not best:
         return None, None, None
     for x, role, s in best:
