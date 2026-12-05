@@ -4,6 +4,7 @@ The conversion started as a Python port of the browser extension **PES Stats Con
 (<https://github.com/moth1995/pes_stats_converter_copy_addon>, GPL-3.0): the formulas of `converters/pes21.js`
 (`fromFIFA17To23Player` for EA FC / SoFIFA values, `fromFMPlayer` with the per-position min/max tables of `pes21-stats-table.js` for Football Manager values).
 That part lives in `flconv/lib/sofifa.py` and `flconv/lib/fmdata.py` and is GPL-3.0 as well. This tool is GPL-3.0, too.
+Changed in `fmdata.py`: defensive awareness also takes Anticipation, Concentration and Decisions, offensive awareness also Decisions and Composure (FM's mental values).
 
 What is different or new:
 

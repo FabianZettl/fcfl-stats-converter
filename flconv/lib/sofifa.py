@@ -230,6 +230,12 @@ def convert_fm(s, gk=False, pos=5, ca=None):
     return out
 
 
+def fm_composite(s, gk=False):
+    """the FM values that make each attribute of the game, averaged as in convert_fm but without its scaling per position (FM 1-20 scale): the input of the rank mapping"""
+    fm = {k: v / 5.0 for k, v in s.items() if k not in ('overall', 'potential', '_est')}
+    return {_ATTR[a]: sum(fm[_FM['labels'][n]] for n in parts) / float(len(parts)) for a, parts in _fm_branch(gk).items()}
+
+
 # ---------------------------------------------------------------- explanation: which values a converted attribute is made of
 _L = {'attpos': 'Att. position', 'reactions': 'Reactions', 'ballcontrol': 'Ball control', 'dribbling': 'Dribbling', 'composure': 'Composure', 'short': 'Short passing', 'vision': 'Vision',
       'long': 'Long passing', 'crossing': 'Crossing', 'finishing': 'Finishing', 'volleys': 'Volleys', 'longshots': 'Long shots', 'heading': 'Heading accuracy', 'penalties': 'Penalties',

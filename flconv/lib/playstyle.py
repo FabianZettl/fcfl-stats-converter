@@ -1,4 +1,5 @@
 """Skills, COM playing styles and playing style of PES 21 from the PlayStyles of EA FC (mapping: data/playstyle_map.json, own proposal, see docs/PLAYSTYLE_MAPPING.md)."""
+import collections
 import json
 import os
 import zlib
@@ -202,3 +203,47 @@ def cap(cur, want, mode, limit, rank):
         keep = sorted(cur, key=lambda n: (-rank(n), n))[:limit]
         return set(keep) | set([n for n in sorted(want, key=lambda n: (-rank(n), n)) if n not in keep][:max(0, limit - len(keep))])
     return set(sorted(set(cur) | set(want), key=lambda n: (-rank(n), n not in cur, n))[:limit])
+
+
+# --- 'Realistic values': skills and COM styles by rank within the position group. The bar of a skill is set so that as many players of a group reach it as have the
+# skill in the database (quantile), on the score of the model of tools/fit_pes_traits.py. Skills that say something about the person, not the values, are left as they are.
+Q_GROUPS = (0, 1, 2, 2, 3, 4, 5, 5, 6, 7, 7, 8, 8)   # GK, CB, FB, DMF, CMF, side MF, AMF, wingers, forwards
+Q_PERSONAL = {'Captaincy', 'Fighting Spirit', 'Gamesmanship'}
+
+
+def trait_scores(attrs, pos):
+    """{skill or COM style: model score} for the values and the position (only names the values can tell)"""
+    m = _load('pes_traits_model.json')
+    if not m:
+        return {}
+    x = [float(attrs[a]) for a in AB]
+    if pos == 0:
+        grp, xf = m['gk_skills'].items(), x
+    else:
+        grp, xf = list(m['skills'].items()) + list(m['com'].items()), x + [1.0 if pos == k else 0.0 for k in range(13)]
+    return {n: sum(w * a for w, a in zip(v['w'], xf)) + v['b'] for n, v in grp if n not in Q_PERSONAL}
+
+
+def quantile_bars(players):
+    """players: [(pos, attrs, names he has)] -> {group: {name: bar}}: the score of the k-th best of the group, k = how many of the group have the name"""
+    by = collections.defaultdict(list)
+    for pos, attrs, has in players:
+        by[Q_GROUPS[pos]].append((trait_scores(attrs, pos), has))
+    out = {}
+    for g, L in by.items():
+        bars = out.setdefault(g, {})
+        for n in (L[0][0] if L else ()):
+            k = sum(n in h for _, h in L)
+            if k:
+                bars[n] = sorted((sc[n] for sc, _ in L), reverse=True)[k - 1]
+    return out
+
+
+def quantile_traits(attrs, pos, bars):
+    """-> (skills, com, margin, known): what reaches the bar of his position group; margin = score - bar; known = the names the bars decide (the others stay as they are)"""
+    m = _load('pes_traits_model.json')
+    sc = trait_scores(attrs, pos)
+    b = bars.get(Q_GROUPS[pos], {})
+    mg = {n: sc[n] - b[n] for n in sc if n in b}
+    on = {n for n, v in mg.items() if v >= 0}
+    return on - set(m.get('com', {})), on & set(m.get('com', {})), mg, set(sc)
