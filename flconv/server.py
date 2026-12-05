@@ -499,7 +499,7 @@ def ea_conv(pid, row, cur=None):
 
 def rmaps():
     """the rank mappings of FM (EA FC as the tie-break) and of EA FC onto the scale of this database, learned once from the players in both (kept in the data folder)"""
-    key = '4|%s|%s|%d|%d' % (db_key(), getattr(EA, 'base_tag', ''), len(EA.rows), len(fm_list().rows))
+    key = '5|%s|%s|%d|%d' % (db_key(), getattr(EA, 'base_tag', ''), len(EA.rows), len(fm_list().rows))
     if RMAP.get('key') == key:
         return RMAP
     f = os.path.join(DATA, 'rmap-%s.json' % db_key())
