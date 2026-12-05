@@ -242,16 +242,21 @@ def role_norm(rows):
     return {k: s / n for k, (s, n) in acc.items()}
 
 
+STYLE_KEEP = (9, 10, 11, 12)   # wingers and forwards keep the style they have: FM's role ratings there do not match how they play (Kane: Poacher instead of Fox in the Box)
+
+
 def style_for(r, pos, cur=None, tie=2.5, norm=None):
     """the playing style from the FM roles: the best role (score above the role's mean in norm) whose style the game allows at pos -> (style index, role, source) or
     (None, None, None); the style he has (cur) stays unless the best role of another style is more than tie points ahead of his best role of that style (source
-    'fl_original'), else source 'fm_rolle'"""
+    'fl_original'), else source 'fm_rolle'; at STYLE_KEEP a style the position allows always stays"""
     ok = STYLES_AT[pos] if 0 <= pos < 13 else ()
     norm = norm or {}
     best = sorted(((x - norm.get(role, 0.0), role, ROLE_STYLE[role]) for role, x in roles(r) if ROLE_STYLE.get(role) in ok), reverse=True)
     if not best:
         return None, None, None
     for x, role, s in best:
-        if s == cur and x >= best[0][0] - tie:
+        if s == cur and (pos in STYLE_KEEP or x >= best[0][0] - tie):
             return s, role, 'fl_original'
+    if pos in STYLE_KEEP and cur in ok:   # none of his roles is his style: it stays all the same
+        return cur, None, 'fl_original'
     return best[0][2], best[0][1], 'fm_rolle'

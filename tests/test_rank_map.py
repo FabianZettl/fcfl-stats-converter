@@ -37,4 +37,8 @@ assert fmdb.style_for(r, 4, cur=20) == (20, 'Deep-Lying Playmaker', 'fl_original
 assert fmdb.style_for(r, 4, cur=7)[0] == 8                                         # Box-to-Box is 3.2 points behind: FM decides
 assert fmdb.style_for(r, 4, cur=7, norm={'Defensive Midfielder': 3.0})[0] == 7    # FM rates that role 3 higher for everybody: only 0.2 ahead, he keeps Box-to-Box
 assert fmdb.style_for(r, 12) == (None, None, None)                                 # none of his roles is a style of a centre forward
+k = {'Roles (FMInside score)': 'Poacher 86.1 | Target Forward 85.3 | Centre Forward 80.0'}
+assert fmdb.style_for(k, 12, cur=3) == (3, 'Centre Forward', 'fl_original')       # a forward keeps his Fox in the Box although Poacher leads by 6
+assert fmdb.style_for(k, 12, cur=2) == (2, None, 'fl_original')                  # Dummy Runner is none of his roles: stays as well
+assert fmdb.style_for(k, 12)[0] == 1                                              # without a style of his own FM decides
 print('ok')
