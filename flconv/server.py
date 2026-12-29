@@ -55,7 +55,7 @@ DEF = dict(
 CFG = dict(DEF)
 LOCK = threading.Lock()
 SET_FILE = os.path.join(DATA, 'settings.json')
-SET = dict(mode='db', dbpath='', date='', bridge='', modules='', savedir='', edit_manual=False, live=True, ovr_fit=False, values='real')   # values: 'real' = realistic values (EA FC and FM averaged, no fit to the overall, no youth bonus, no development), 'ea' = EA FC values only, 'fm' = FM values only; ovr_fit: in 'ea' / 'fm' fit the attributes to the overall of EA FC; mode: 'db' = the database file, 'ml' = a running Master League through Gaffer
+SET = dict(mode='db', dbpath='', date='', bridge='', modules='', savedir='', edit_manual=False, live=True, ovr_fit=False, values='real', scale='calciom')   # values: 'real' = realistic values (EA FC and FM averaged, no fit to the overall, no youth bonus, no development), 'ea' = EA FC values only, 'fm' = FM values only; ovr_fit: in 'ea' / 'fm' fit the attributes to the overall of EA FC; mode: 'db' = the database file, 'ml' = a running Master League through Gaffer
 CFG['gaffer'] = 'http://127.0.0.1:8767'
 
 
@@ -118,6 +118,7 @@ def settings_load():
         if d.get('ovr_fit') and 'values' not in d:   # settings from before the value modes with the fit on: EA FC values as before
             d['values'] = 'ea'
         SET.update(d)
+        convert.SCALE = SET['scale']
     except Exception:
         pass
     r = resolve_pesdb(SET.get('dbpath'))
@@ -618,7 +619,7 @@ def club_name(pid):
 
 
 def cur_ovr(pid):
-    return int(round(convert.ovr_model(cur_attrs(pid), pos_of(pid))))
+    return int(round(convert.ovr(cur_attrs(pid), pos_of(pid), convert.ctx(M.pb, M.pb.index[pid]))))
 
 
 BYCLUB = {}
@@ -658,7 +659,7 @@ def orig_ovr(pid):
     a = M.base_attrs.get(pid)
     if a:
         return convert.ovr_model(a, pos_of(pid))
-    return cur_ovr(pid)
+    return convert.ovr_model(cur_attrs(pid), pos_of(pid))
 
 
 def assign_file():
@@ -854,7 +855,7 @@ def sig_of(pid, src, youth):
         fr = fm_row(pid)
         sid = 'FM%s|%s' % (fr['UID'], sorted(fmdb.raw(fr).items())) if fr else src
     mode = vmode(pid)
-    sid += '|' + mode + ('|fit' if fit_on(mode) else '') + ('|rank3' if mode != 'ea' else '')   # rank mapping onto the database (version)
+    sid += '|' + mode + ('|fit' + SET['scale'] if fit_on(mode) else '') + ('|rank3' if mode != 'ea' else '')   # rank mapping onto the database (version)
     return hashlib.md5(('%s|%d|%d|p%d|s%d' % (sid, int(bool(youth)) * (mode != 'real'), int(mmonths(mode) // 3), int(YF.get('profile', True)), {'off': 0, 'add': 1, 'replace': 2}.get(YF.get('skills'), 0) + 4 * int(bool(YF.get('psboost')))) + '|f%s' % sorted((form_attr(pid) or {}).items()) + '|d%.2f' % form_dev(pid)).encode()).hexdigest()[:10]
 
 
@@ -1361,7 +1362,7 @@ def preview(body):
         p['form'] = FORM.get(pid) if SET.get('live', True) else None
         if p['form'] and (p['form'].get('attr') or p['form'].get('devf', 1.0) != 1.0):   # the exact effect on the overall (not rounded): the same conversion without the live data
             p0 = convert.preview(M.pb, i, pos_of(pid), EA, row, fm, tg, CFG['fmcal'], cur=cur_attrs(pid), months=mo, age=age_base(pid), pid=pid, edits=body.get('edits'), boost=boost, fit=fit, bonus=0 if fit else yb, mix=mix, vals=vals)
-            o1, o0 = convert.ovr_model(p['final'], pos_of(pid)), convert.ovr_model(p0['final'], pos_of(pid))
+            o1, o0 = convert.ovr(p['final'], pos_of(pid), convert.ctx(M.pb, i)), convert.ovr(p0['final'], pos_of(pid), convert.ctx(M.pb, i))
             p['form'] = dict(p['form'], ovr_real=round(o1 - o0, 2), ovr_with=o1, ovr_without=o0)
         p['age'] = M.age.get(pid)
         p['months'] = mo
@@ -1383,7 +1384,7 @@ def preview(body):
             pz = positions_for(pid, p['final'], row if not fm else None, paste=bool(fm), fmr=fmr)
             if pz:
                 p['skillset']['positions'] = pz
-        p['pos_ovr'] = {k: int(round(convert.ovr_model(p['final'], k))) for k in range(13)}
+        p['pos_ovr'] = {k: int(round(convert.ovr(p['final'], k, convert.ctx(M.pb, i)))) for k in range(13)}
         p['positions'] = M.pb.positions(i)
         p['pos_main'] = pos_of(pid)
         raw = row['raw'] if (row and not fm) else {}
@@ -1760,14 +1761,15 @@ def form_read(tid, sofa_id=None):
                 if (k == 'goalkeeper') == (pos == 0):
                     for a in ASP_ATTR[k]:
                         raw[a] = w * (2.5 * (v - am.get(k, 0.0)) + perf)
-            o0 = convert.ovr_model(cur, pos)
+            c = convert.ctx(M.pb, M.pb.index[p])
+            o0 = convert.ovr(cur, pos, c)
             for f in (1.0, 0.75, 0.5, 0.25, 0.0):   # shrink until the overall moves at most FORM_CAP
                 d = {a: max(-3, min(3, int(round(f * x)))) for a, x in raw.items()}
                 d = {a: v for a, v in d.items() if v and 40 <= cur[a] + v <= 99}
-                if abs(convert.ovr_model(dict(cur, **{a: cur[a] + v for a, v in d.items()}), pos) - o0) <= FORM_CAP + 0.49:
+                if abs(convert.ovr(dict(cur, **{a: cur[a] + v for a, v in d.items()}), pos, c) - o0) <= FORM_CAP + 0.49:
                     break
             r['attr'] = d
-            r['ovr_d'] = round(convert.ovr_model(dict(cur, **{a: cur[a] + v for a, v in d.items()}), pos) - o0, 2)   # not rounded: the game rounds the overall itself
+            r['ovr_d'] = round(convert.ovr(dict(cur, **{a: cur[a] + v for a, v in d.items()}), pos, c) - o0, 2)   # not rounded: the game rounds the overall itself
         r['perf'] = round(r['rating'] - tm, 2)
     for p in squad:
         FORM.pop(p, None)
@@ -2187,7 +2189,7 @@ def settings_view():
     br = bridge_dir()
     gd = gaffer_date() if SET['mode'] == 'ml' else None
     return dict(ok=True, mode=SET['mode'], dbpath=SET.get('dbpath'), pesdb=r, db_ok=bool(r), loaded=M is not None, date=SET.get('date') or '', data_dir=DATA,
-                savedir=SET.get('savedir') or '', edit_manual=bool(SET.get('edit_manual')), live_data=bool(SET.get('live', True)), ovr_fit=bool(SET.get('ovr_fit')), values=vmode(), modules=modules_dir(), module=MOD['state'], bridge=br, bridge_ok=bool(br and os.path.isfile(os.path.join(br, 'growth.csv'))), gaffer_date=('%02d.%02d.%d' % gd[::-1]) if gd else None,
+                savedir=SET.get('savedir') or '', edit_manual=bool(SET.get('edit_manual')), live_data=bool(SET.get('live', True)), ovr_fit=bool(SET.get('ovr_fit')), values=vmode(), scale=SET['scale'], modules=modules_dir(), module=MOD['state'], bridge=br, bridge_ok=bool(br and os.path.isfile(os.path.join(br, 'growth.csv'))), gaffer_date=('%02d.%02d.%d' % gd[::-1]) if gd else None,
                 target='%02d.%02d.%d' % td[::-1], base='%02d.%02d.%d' % values_date()[::-1], base_date=SET.get('base_date') or '', base_iso='%d-%02d-%02d' % values_date(), months=months(), players=M.pb.n if M else 0, live=len(live_attrs()) if SET['mode'] == 'ml' else 0)
 
 
@@ -2217,6 +2219,8 @@ def settings_set(body):
             SET['edit_manual'] = bool(body['edit_manual'])
         if 'ovr_fit' in body:
             SET['ovr_fit'] = bool(body['ovr_fit'])
+        if body.get('scale') in ('calciom', 'fl27'):
+            SET['scale'] = convert.SCALE = body['scale']
         if body.get('values') in MODES:
             SET['values'] = body['values']
         if 'date' in body:

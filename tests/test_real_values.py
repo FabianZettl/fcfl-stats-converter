@@ -18,7 +18,7 @@ raw = convert.preview(None, 0, 5, db, row, cur=cur, fit=False)
 assert raw['ovr_target'] is None and all(r['fit'] == 0 and r['final'] == r['conv'] for r in raw['rows'])   # nothing fitted
 assert fit['ovr_target'] == row['rating'] and fit['final'] != raw['final']
 yb = convert.preview(None, 0, 5, db, row, cur=cur, fit=False, bonus=2)
-assert abs(convert.ovr_model(yb['final'], 5) - convert.ovr_model(raw['final'], 5) - 2) < 0.5   # the youth bonus still counts
+assert yb['ovr_new'] > raw['ovr_new']   # the youth bonus still counts
 fr = dict(UID='1', Name='X', Positions='MC', **{l: '14' for l in sofifa.FM_LABELS.values()})
 txt = fmdb.page_text(fr)
 fm = {r['attr']: r['conv'] for r in convert.preview(None, 0, 5, fm_text=txt, cur=cur)['rows']}

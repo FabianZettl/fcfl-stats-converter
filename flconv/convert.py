@@ -15,6 +15,7 @@ import poscal  # noqa: E402
 import sofifa  # noqa: E402
 import plbin  # noqa: E402
 import timeshift  # noqa: E402
+import wertung  # noqa: E402
 
 AB = plbin.AB
 W = {int(k): v for k, v in json.load(open(os.path.join(HERE, 'lib', 'ovr_weights_fl27.json'))).items()}
@@ -26,28 +27,44 @@ def wvec(pos):
 
 
 def ovr_model(att, pos):
+    """the linear fit of the FL27 overall: only for matching players (the game's overall is about EA FC + 4)"""
     w = wvec(pos)
     return sum(w[i] * att[a] for i, a in enumerate(AB)) + w[25]
 
 
-def fit_overall(stats, pos, target, cap=FIT_CAP, lock=()):
-    """round robin over the attributes that count for the position (most important first) until the overall of the model is the target -> (new stats, changes)"""
-    w = wvec(pos)
-    tw = sum(x for x in w[:25] if x > 0) or 1.0
+SCALE = 'calciom'   # the overall shown and fitted: 'calciom' (CalcioM's own, whole scale 1..99) | 'fl27' (the game's exact calculation); set from the settings
+
+
+def ctx(pb, i):
+    """what the overall needs beside the values: (weak foot accuracy 0..3, main position, position levels, left footed)"""
+    if pb is None:   # no database record (tests): no weak foot, position levels or foot
+        return 0, -1, [], None
+    return pb.weak_foot_acc(i) - 1, pb.position(i), pb.positions(i), pb.foot(i) == 'Left'
+
+
+def ovr(att, pos, c):
+    """the overall on position pos; c: ctx() of the player"""
+    if SCALE == 'fl27':
+        return max(40, wertung.fl27(att, pos, c[0], c[1], c[2]))
+    return wertung.calcio(att, pos, c[3])
+
+
+def fit_overall(stats, pos, target, c, cap=FIT_CAP, lock=()):
+    """round robin over the attributes that count for the position (most important first) until the overall is the target -> (new stats, changes)"""
+    w = wertung.fl27_weights(pos) if SCALE == 'fl27' else wertung.best_type(stats, pos, c[3])[1]
     out = dict(stats)
     order = sorted((a for i, a in enumerate(AB) if w[i] > 0 and a not in lock), key=lambda a: -w[AB.index(a)])   # lock: attributes that must stay (PlayStyle bonuses)
-    est = ovr_model(out, pos)
+    est = ovr(out, pos, c)
     sg = 1 if target > est else -1
     ch = {a: 0 for a in AB}
     i = 0
     while order and sg * (target - est) > 0.35 and i < len(order) * (cap + 2):
         a = order[i % len(order)]
         i += 1
-        nv = out[a] + sg
-        if 40 <= nv <= 99 and abs(ch[a] + sg) <= cap:
-            out[a] = nv
+        if 40 <= out[a] + sg <= 99 and abs(ch[a] + sg) <= cap:
+            out[a] += sg
             ch[a] += sg
-            est += sg * w[AB.index(a)]
+            est = ovr(out, pos, c)
     return out, ch
 
 
@@ -147,7 +164,8 @@ def preview(pb, i, pos, ea_db=None, row=None, fm_text=None, target=None, fm_cali
     correction, no FM calibration)"""
     gk = pos == 0
     cur = cur or pb.attrs(i)
-    d = dict(ok=True, pos=pos, ovr_cur=int(round(ovr_model(cur, pos))))
+    c = ctx(pb, i)
+    d = dict(ok=True, pos=pos, ovr_cur=int(round(ovr(cur, pos, c))))
     xraw = None
     src_ovr = None
     if fm_text and not sofifa.is_fm(fm_text):   # page of SoFIFA (EA FC values of the page)
@@ -218,9 +236,9 @@ def preview(pb, i, pos, ea_db=None, row=None, fm_text=None, target=None, fm_cali
     tgt = target if target is not None else (src_ovr if fit else None)
     shown = tgt
     if tgt is None and bonus:   # no fit to the overall, but the youth bonus still raises it
-        tgt = ovr_model(fin0, pos) + bonus
-    fitted0, ch = (fit_overall(fin0, pos, tgt, lock=set(boost or ())) if tgt is not None else (fin0, {a: 0 for a in AB}))
-    fitted = finish(fitted0, pos, age, tgt if tgt is not None else ovr_model(fitted0, pos), months, pid or 0, edits, form, devf)
+        tgt = ovr(fin0, pos, c) + bonus
+    fitted0, ch = (fit_overall(fin0, pos, tgt, c, lock=set(boost or ())) if tgt is not None else (fin0, {a: 0 for a in AB}))
+    fitted = finish(fitted0, pos, age, tgt if tgt is not None else ovr(fitted0, pos, c), months, pid or 0, edits, form, devf)
     w = wvec(pos)
     for r in rows:
         r['fit'] = ch[r['attr']]
@@ -230,8 +248,8 @@ def preview(pb, i, pos, ea_db=None, row=None, fm_text=None, target=None, fm_cali
         r['final'] = fitted[r['attr']]
         r['oe'] = round(w[AB.index(r['attr'])] * (r['final'] - r['cur']), 2)
     addon = {a: stats.get(a, cur[a]) for a in AB}
-    d.update(rows=rows, ovr_target=shown, ovr_new=int(round(ovr_model(fitted, pos))),
-             steps=dict(cur=d['ovr_cur'], addon=int(round(ovr_model(addon, pos))), scale=int(round(ovr_model(sc, pos))), pos=int(round(ovr_model(fin0, pos))), fit=int(round(ovr_model(fitted0, pos))), final=int(round(ovr_model(fitted, pos)))),
+    d.update(rows=rows, ovr_target=shown, ovr_new=int(round(ovr(fitted, pos, c))),
+             steps=dict(cur=d['ovr_cur'], addon=int(round(ovr(addon, pos, c))), scale=int(round(ovr(sc, pos, c))), pos=int(round(ovr(fin0, pos, c))), fit=int(round(ovr(fitted0, pos, c))), final=int(round(ovr(fitted, pos, c)))),
              final={a: fitted[a] for a in AB})
     return d
 
@@ -365,16 +383,17 @@ def scale_player(pb, i, pos, age, cur=None, months=0, pid=None, edits=None, form
     """a player that is not in the EA FC export: the profile stays, the level goes down by the usual difference of the game to EA FC (fit to the overall of the model;
     fit=False: the values are mapped by qmap (quantile mapping, see qmap_fit), without one they stay; the development is added) -> dict like preview()"""
     cur = cur or pb.attrs(i)
-    o0 = ovr_model(cur, pos)
-    tgt = max(40, int(round(o0 - age_offset(age)))) if fit else int(round(o0))
+    c = ctx(pb, i)
+    o0 = ovr(cur, pos, c)
+    tgt = max(40, int(round(ovr_model(cur, pos) - age_offset(age)))) if fit else int(round(o0))   # the EA FC level of a player without an entry
     if fit:
-        fitted0, ch = fit_overall(cur, pos, tgt)
+        fitted0, ch = fit_overall(cur, pos, tgt, c)
     else:   # no fit: the quantile mapping (when there is one) puts him on the scale of the converted players
         fitted0 = qmap_apply(qmap or {}, pos, cur)
         ch = {a: fitted0[a] - cur[a] for a in AB}
-        tgt = int(round(ovr_model(fitted0, pos)))
+        tgt = int(round(ovr(fitted0, pos, c)))
     fitted = finish(fitted0, pos, age, tgt, months, pid or 0, edits, form, devf)
     w = wvec(pos)
     rows = [dict(attr=a, cur=cur[a], final=fitted[a], fit=ch[a], oe=round(w[AB.index(a)] * (fitted[a] - cur[a]), 2)) for a in AB]
-    return dict(ok=True, rows=rows, final={a: fitted[a] for a in AB}, ovr_cur=int(round(o0)), ovr_new=int(round(ovr_model(fitted, pos))), ovr_target=tgt, source='scaled',
-                steps=dict(cur=int(round(o0)), fit=int(round(ovr_model(fitted0, pos))), final=int(round(ovr_model(fitted, pos)))))
+    return dict(ok=True, rows=rows, final={a: fitted[a] for a in AB}, ovr_cur=int(round(o0)), ovr_new=int(round(ovr(fitted, pos, c))), ovr_target=tgt, source='scaled',
+                steps=dict(cur=int(round(o0)), fit=int(round(ovr(fitted0, pos, c))), final=int(round(ovr(fitted, pos, c)))))

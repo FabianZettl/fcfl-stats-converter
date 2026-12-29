@@ -53,6 +53,11 @@ Alles Weitere (Zuordnung der Spieler, Umrechnung, Jugendbonus, Entwicklung, Sich
 die Änderungen gegenüber dem PES Stats Converter in [CHANGES.md](CHANGES.md), die Datenquellen in [DATA.md](DATA.md).
 Die Umrechnung geht immer von den **Originalwerten** aus (beim ersten Benutzen einer Datenbank wird eine Kopie angelegt): zweimal ausführen gibt dasselbe Ergebnis.
 
+## Der angezeigte Gesamtwert
+
+*Conversion options > Overall rating*: **CalcioM** (Standard; Position und bester Spielertyp, Skala 1-99) oder **FL27** (die Zahl, die das
+Spiel selbst zeigt, mit seiner ganzzahligen Rechnung). Die Anpassung an den EA-FC-Gesamtwert und eigene Zielwerte nutzen die gewählte Zahl.
+
 ## Der neue SoFIFA-Basisexport (deutsch, mit Verträgen, Werten, Leihen)
 
 Die Standarddatenbank kann der **deutsche SoFIFA-Export aller Spieler** sein (`sofifa-alle-2026-11-24.csv`: `ID;Name;Vollständiger Name;…;Spielstile;Spielstile+;Antritts-Typ;Emotion;Growth profile;…`). Er kommt in den Ordner `ea-base` im Datenordner: Die neueste Datei dort (nach dem Datum im Namen) ist die Basis, ohne Neustart. Der Converter liest daraus außer den 34 Attributwerten, Gesamtwert und **Potenzial**:

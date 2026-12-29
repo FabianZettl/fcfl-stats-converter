@@ -15,6 +15,7 @@ Run: `./start.sh` (stdlib `http.server`, default port 8790, UI in `flconv/static
 * There is **one** converter on purpose (the Gaffer-bound `fl-dbtool` was retired): do not build a second one.
 
 ## Files
+* `flconv/lib/wertung.py` + `data/wertung.json` - CalcioM's overall and FL27's exact one, ported from `~/Projects/calciom/calciom` (`wertung.rs`, `pesdb.rs`, `assets/regeln/{wertung,gesamtwert}.toml`, state 29.12.2026). `convert.ovr(att, pos, convert.ctx(pb, i))` is the overall shown and fitted (`SET['scale']`: calciom | fl27). `convert.ovr_model` (old linear fit) is only for matching players. Test: `tests/test_wertung.py`.
 * `flconv/lib/cpk.py` + `server.game_db` - a chosen GAME folder (stock FL27: database only in `download/data_s*.cpk`, later name wins): take the first active `cpk.root` with a Player.bin, else (after the OK in the UI) unpack to `SiderAddons/livecpk/FCFL-Database` (never overwritten) and add the root above the others. Test: `tests/test_cpk.py`.
 * `flconv/server.py` - everything server-side: settings, Player.bin load/match, preview, apply, bulk job, Master League (bridge) writer, journal, HTTP routes.
 * `flconv/plbin.py` - `PlayerBin`: WESYS container (16 byte header + zlib), 312 byte records, attributes (6 bit, +40), plus profile fields found by bit matching: position@434 (4 bit),
