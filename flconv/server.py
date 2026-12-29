@@ -23,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, 'lib'))
 import convert  # noqa: E402
+import cpk  # noqa: E402
 import playstyle  # noqa: E402
 import collections  # noqa: E402
 import timeshift  # noqa: E402
@@ -67,6 +68,48 @@ def resolve_pesdb(p):
         if c and os.path.isfile(os.path.join(c, 'Player.bin')):
             return c
     return None
+
+
+def is_game(p):
+    """the game folder itself (stock Football Life 2027: the database is packed in download/data*.cpk)"""
+    return bool(p) and os.path.isfile(os.path.join(p, 'SiderAddons', 'sider.ini')) and bool(glob.glob(os.path.join(glob.escape(p), 'download', 'data*.cpk')))
+
+
+ROOT_LINE = re.compile(r'^\s*cpk\.root\s*=\s*"([^"]*)"')
+
+
+def game_db(game, unpack=False):
+    """-> (pesdb folder, message). A database that sider.ini already loads is taken (the first root wins, as in the game). Else, after the user's OK (unpack), the database of the
+    CPK files goes to SiderAddons/livecpk/FCFL-Database (never over an existing one) and sider.ini gets the line for it above the other roots (backup first)."""
+    sider = os.path.join(game, 'SiderAddons')
+    ini = os.path.join(sider, 'sider.ini')
+    lines = open(ini, errors='surrogateescape', newline='').read().splitlines(True)
+    roots = [(i, m.group(1)) for i, m in ((i, ROOT_LINE.match(l)) for i, l in enumerate(lines)) if m]
+    for _, root in roots:
+        d = os.path.join(sider, os.path.normpath(root.replace('\\', '/')), 'common', 'etc', 'pesdb')
+        if os.path.isfile(os.path.join(d, 'Player.bin')):
+            return d, ''
+    if not unpack:
+        return None, 'ask'
+    db = os.path.join(sider, 'livecpk', 'FCFL-Database', 'common', 'etc', 'pesdb')
+    if not os.path.isfile(os.path.join(db, 'Player.bin')):
+        files = cpk.pesdb(game)
+        if 'Player.bin' not in files:
+            return None, 'No database found in the CPK files of this game folder.'
+        os.makedirs(db, exist_ok=True)
+        for n, data in sorted(files.items(), key=lambda x: x[0] == 'Player.bin'):   # Player.bin last: an interrupted run is repeated
+            with open(os.path.join(db, n), 'wb') as f:
+                f.write(data)
+    shutil.copy2(ini, '%s.bak-fcfl-%s' % (ini, time.strftime('%Y%m%d_%H%M%S')))
+    at = roots[0][0] if roots else len(lines)
+    eol = '\r\n' if lines and lines[0].endswith('\r\n') else '\n'
+    if at == len(lines) and lines and not lines[-1].endswith(('\n', '\r')):
+        lines[-1] += eol
+    lines.insert(at, 'cpk.root = ".\\livecpk\\FCFL-Database"' + eol)
+    with open(ini + '.tmp', 'w', errors='surrogateescape', newline='') as f:
+        f.write(''.join(lines))
+    os.replace(ini + '.tmp', ini)
+    return db, ''
 
 
 def settings_load():
@@ -2114,11 +2157,11 @@ def fs_list(path, kind=''):
         for n in sorted(os.listdir(path), key=str.lower):
             f = os.path.join(path, n)
             if os.path.isdir(f) and not n.startswith('.'):
-                dirs.append(dict(name=n, path=f, player=os.path.isfile(os.path.join(f, 'growth.csv')) if kind == 'bridge' else bool(resolve_pesdb(f))))
+                dirs.append(dict(name=n, path=f, player=os.path.isfile(os.path.join(f, 'growth.csv')) if kind == 'bridge' else bool(resolve_pesdb(f)) or is_game(f)))
     except OSError as ex:
         return dict(ok=False, msg='Cannot read this folder: %s' % ex)
     par = os.path.dirname(path)
-    return dict(ok=True, path=path, parent=par if par != path else '', home=os.path.expanduser('~'), dirs=dirs, found=(path if os.path.isfile(os.path.join(path, 'growth.csv')) else None) if kind == 'bridge' else resolve_pesdb(path))
+    return dict(ok=True, path=path, parent=par if par != path else '', home=os.path.expanduser('~'), dirs=dirs, found=(path if os.path.isfile(os.path.join(path, 'growth.csv')) else None) if kind == 'bridge' else resolve_pesdb(path) or (path if is_game(path) else None))
 
 
 def find_bridge():
@@ -2185,8 +2228,19 @@ def settings_set(body):
             SET['base_date'] = v
         if body.get('dbpath') and body['dbpath'] != SET.get('dbpath'):
             r = resolve_pesdb(body['dbpath'])
+            game = os.path.expanduser(str(body['dbpath']).strip().strip('"'))
+            if not r and is_game(game):
+                try:
+                    r, why = game_db(game, bool(body.get('unpack')))
+                except (OSError, ValueError) as ex:
+                    return dict(ok=False, msg='Could not take the database out of the game: %s' % ex)
+                if why == 'ask':
+                    return dict(ok=False, ask=True, msg='This is the game folder; its database is packed in the CPK files.\n\nUnpack it to SiderAddons\\livecpk\\FCFL-Database and add that folder to sider.ini (a backup of sider.ini is kept)? The game files themselves are not changed.')
+                if not r:
+                    return dict(ok=False, msg=why)
+                body = dict(body, dbpath=r)
             if not r:
-                return dict(ok=False, msg='No Player.bin found there. Choose the folder that contains Player.bin (the pesdb folder, or a folder above it), or the Player.bin file itself.')
+                return dict(ok=False, msg='No Player.bin found there. Choose the game folder (the one with SiderAddons and download), the folder that contains Player.bin (the pesdb folder, or a folder above it), or the Player.bin file itself.')
             SET['dbpath'], CFG['pesdb'], ch_db = body['dbpath'], r, True
         os.makedirs(DATA, exist_ok=True)
         json.dump(SET, open(SET_FILE, 'w'))
@@ -2258,7 +2312,7 @@ class H(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
         try:
-            if M is None and u.path not in ('/', '/index.html', '/api/init', '/api/settings'):
+            if M is None and u.path not in ('/', '/index.html', '/api/init', '/api/settings', '/api/fs'):
                 self.send_json(dict(ok=False, error='Choose the folder with Player.bin first.'))
                 return
             if u.path in ('/', '/index.html'):

@@ -39,7 +39,9 @@ py flconv\server.py             # Windows         (oder start.bat)
 Das Tool öffnet `http://127.0.0.1:8790/` im Browser (es lauscht nur auf deinem eigenen Rechner).
 
 1. Im Feld *Your database* den Pfad zur `Player.bin` eintragen (Ordner mit der Datei, ein Ordner darüber oder die Datei selbst),
-   bei Football Life der Ordner `pesdb`, z. B. `…/livecpk/_FL26MyWorld/common/etc/pesdb`.
+   **Bei Football Life 2027 genügt der Spielordner** (der mit `SiderAddons` und `download`): Ein unverändertes Spiel hat die Datenbank
+   in CPK-Dateien verpackt, nach deinem OK packt das Tool sie nach `SiderAddons/livecpk/FCFL-Database` aus und trägt den Ordner in die
+   `sider.ini` ein (mit Backup, die Spieldateien bleiben unverändert). Lädt die `sider.ini` schon eine Datenbank, wird diese genommen.
 2. Liga wählen, dann Verein. Gefundene Spieler zeigen `alter Overall → neuer Overall`.
 3. Spieler öffnen: jedes Attribut mit Begründung, eigene Werte oder Namen eintragen, oder *Convert the club* / *Convert the whole database*.
 4. Spiel beim Schreiben schließen, danach eine **neue Karriere** starten.
