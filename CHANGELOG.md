@@ -2,7 +2,8 @@
 
 Releases of FCFL - Stats Converter, newest first. (`CHANGES.md` lists what is different from the PES Stats Converter this tool started from.)
 
-## v0.7.5 - (not released yet)
+## v0.7.5 - 2026-12-29
+* The downloads (Linux, Windows) read the German PlayStyle and country names of a SoFIFA update again (they were silently left out there).
 * **CalcioM's overall** is the overall the converter shows and fits to: what the position asks for and the best player type, on the whole scale (the best of the world 90 and more, low leagues far below 40). *Conversion options > Overall rating* switches to **FL27**, the game's exact calculation. *Fit to the EA FC overall* and typed targets use the chosen number, so with them the written values differ from before (those players are "convert again"); with *Realistic values* (the standard) the written values do not change.
 * **The game folder is enough:** a stock Football Life 2027 has no loose `Player.bin` (it is packed in `download/data_s*.cpk`). Choose the game folder under *Your database*: after your OK the database is unpacked to `SiderAddons/livecpk/FCFL-Database` and added to `sider.ini` (backup kept). A database that `sider.ini` already loads is taken as it is.
 * **Three kinds of values:** *Values* under *Conversion options* and three tabs on every player page: *Realistic values* (the default: EA FC and FM averaged per attribute, one of them when only one has the player, players without a source mapped onto the same scale, no fit to the overall, no youth bonus, no development to the write date; the target overall is hidden), *EA FC values only* and *FM values only* (one source, with the youth bonus, the development and the fit switch, which now only counts for these two). The setting is used for the club, the league and the whole database; a tab choice is kept per player. Settings from before with the fit switch on keep *EA FC values only*. The converted players 'convert again' once.

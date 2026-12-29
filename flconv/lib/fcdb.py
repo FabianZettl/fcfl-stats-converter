@@ -83,10 +83,14 @@ PS_UNKNOWN = {}   # German names in the PlayStyle columns that playstyles_de.jso
 _PS = {}
 
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(HERE, '..', 'data') if os.path.isdir(os.path.join(HERE, '..', 'data')) else os.path.join(HERE, 'data')   # PyInstaller puts lib/*.py next to data/
+
+
 def _ps_map():
     if not _PS:
         try:
-            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'playstyles_de.json'), encoding='utf-8') as f:
+            with open(os.path.join(DATA, 'playstyles_de.json'), encoding='utf-8') as f:
                 _PS.update(__import__('json').load(f)['map'])
         except (OSError, ValueError, KeyError):
             _PS['_'] = ''
@@ -115,7 +119,7 @@ _COUNTRIES = {}
 def _country(de):
     if not _COUNTRIES:
         try:
-            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'countries_de_en.json'), encoding='utf-8') as f:
+            with open(os.path.join(DATA, 'countries_de_en.json'), encoding='utf-8') as f:
                 _COUNTRIES.update(__import__('json').load(f))
         except (OSError, ValueError):
             _COUNTRIES['_'] = ''
